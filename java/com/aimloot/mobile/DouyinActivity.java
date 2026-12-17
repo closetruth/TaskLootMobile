@@ -778,6 +778,10 @@ public class DouyinActivity extends Activity {
     @Override
     protected void onPause() {
         if (webView != null) webView.onPause();
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
         super.onPause();
     }
 
