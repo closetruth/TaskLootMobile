@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f14">
+<title>AimLoot</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div>
+      <div class="brand">AimLoot</div>
+      <div class="tagline">完成目标 · 老虎机 · 解锁一次滑动</div>
+    </div>
+    <div class="credit-pill">额度 <b id="topCredit">0</b></div>
+  </header>
+
+  <main>
+    <!-- 今日 -->
+    <section id="tab-today" class="tab active">
+      <div class="hero-card">
+        <div class="hero-label">可用滑动额度</div>
+        <div class="hero-value" id="creditBig">0</div>
+        <div class="hero-hint">老虎机转出「点」才会加额度 · Via 脚本每 3 秒自动取走</div>
+        <div class="hero-pity" id="pityLine"></div>
+      </div>
+
+      <button id="openDouyinBtn" class="btn primary open-browser-btn">▶ 打开抖音（内置浏览器）</button>
+      <div class="hint browser-hint">在 AimLoot 内置浏览器里看抖音，每滑动一次自动扣 1 次额度；额度为 0 会被锁住。</div>
+
+      <div class="stat-grid">
+        <div class="stat-card"><div class="stat-label">今日完成</div><div class="stat-value" id="statCompleted">0</div></div>
+        <div class="stat-card"><div class="stat-label">金币</div><div class="stat-value gold" id="statGold">0</div></div>
+        <div class="stat-card"><div class="stat-label">钻石</div><div class="stat-value diamond" id="statDiamond">0</div></div>
+      </div>
+
+      <div class="section-title">最近开奖</div>
+      <div id="historyList" class="history-list"></div>
+    </section>
+
+    <!-- 目标 -->
+    <section id="tab-goals" class="tab">
+      <div class="add-row">
+        <input id="newGoalInput" type="text" placeholder="添加一个目标..." maxlength="60" autocomplete="off">
+        <button id="addGoalBtn" class="btn primary">添加</button>
+      </div>
+      <div class="hint goals-hint">子目标需全部完成才能完成父目标；完成任意目标/子目标都会触发老虎机判定。</div>
+      <div id="goalList"></div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="tab-settings" class="tab">
+      <div class="card">
+        <div class="card-title">老虎机触发</div>
+        <label class="setting-row">
+          <span>触发概率</span>
+          <input id="setChance" type="range" min="10" max="100" step="5">
+          <b id="setChanceVal">50%</b>
+        </label>
+        <label class="setting-row">
+          <span>保底次数</span>
+          <input id="setPity" type="number" min="2" max="10" step="1">
+          <b>次内必出</b>
+        </label>
+        <div class="hint" id="pityHint"></div>
+        <label class="setting-row check-row">
+          <span>老虎机音效</span>
+          <input id="setSound" type="checkbox">
+          <b>开启滚动/中奖/近失音效</b>
+        </label>
+        <label class="setting-row">
+          <span>音效音量</span>
+          <input id="setVolume" type="range" min="0" max="100" step="5">
+          <b id="setVolumeVal">80%</b>
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="card-title">网页锁模式</div>
+        <label class="setting-row check-row">
+          <span>Via 模式</span>
+          <input id="setVia" type="checkbox">
+          <b>允许 Via 脚本领取额度</b>
+        </label>
+        <div class="hint">默认关闭：只有内置浏览器的滑动会扣额度，「点」留在 App 里。打开后 Via 脚本可通过 <code>127.0.0.1:8765/poll</code> 把额度一次取走；两种方式不要同时用。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">数据</div>
+        <button id="exportBtn" class="btn ghost">导出 / 查看存档 JSON</button>
+        <textarea id="ioText" class="io-area" placeholder="这里会显示存档 JSON；粘贴修改后可导入"></textarea>
+        <button id="importBtn" class="btn ghost">导入上面的 JSON</button>
+        <button id="clearTodayBtn" class="btn ghost">清零今日统计</button>
+        <button id="resetAllBtn" class="btn danger">重置全部数据</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">额度说明</div>
+        <div class="hint">内置浏览器：通过 JsBridge 直接读写额度，滑动一次扣 1 次。<br>
+          Via 模式（可选）：本地桥接 <code>http://127.0.0.1:8765/poll</code>，需打开上方的 Via 模式开关。<br>
+          建议在系统设置里关闭 AimLoot 的电池优化，保持前台服务运行。</div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab-btn active" data-tab="today"><span>今日</span></button>
+    <button class="tab-btn" data-tab="goals"><span>目标</span></button>
+    <button class="tab-btn" data-tab="settings"><span>设置</span></button>
+  </nav>
+</div>
+
+<!-- 老虎机弹层 -->
+<div id="slotOverlay" class="slot-overlay hidden">
+  <div class="slot-card">
+    <div class="slot-badge">🎰 老虎机</div>
+    <div class="slot-sub" id="slotSub"></div>
+    <div class="reels">
+      <canvas class="reel-canvas" id="reel0" width="88" height="132"></canvas>
+      <canvas class="reel-canvas" id="reel1" width="88" height="132"></canvas>
+      <canvas class="reel-canvas" id="reel2" width="88" height="132"></canvas>
+    </div>
+    <div class="slot-result" id="slotResult">转动中…</div>
+    <div class="near-miss-label hidden" id="nearMissLabel">差一点！</div>
+    <div class="slot-actions">
+      <button id="slotStop" class="btn primary">停！</button>
+      <button id="slotClose" class="btn ghost hidden">收下奖励</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

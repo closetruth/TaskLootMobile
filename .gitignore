@@ -1,0 +1,18 @@
+# 构建产物
+build/
+*.apk
+*.apk.idsig
+*.dex
+*.class
+
+# 签名：绝不入库
+keystore.properties
+.ks_pass
+aimloot.keystore
+*.keystore
+*.jks
+*.pk8
+
+# 杂项
+.DS_Store
+*.bak

@@ -1,0 +1,124 @@
+# AimLoot Mobile
+
+手机版目标管理 + 老虎机 + 内置抖音浏览器网页锁（可选 Via 用户脚本）。纯 Java WebView 壳，Termux 内手工打 APK，不依赖 HBuilderX / Android Studio / 电脑。
+
+## 规则
+
+- 完成目标或子目标：先发基础奖励（顶级 金 1 / 钻 0.2；子目标 金 0.5 / 钻 0.1）
+- 老虎机触发：默认 **50% 概率**，连续 **4 次内必出**（第 4 次保底）；可在设置里调
+- 子目标必须全部完成，才能完成父目标；子目标完成也触发老虎机判定
+- 老虎机三符号：**金 / 钻 / 点**
+  - 三同金 1.0%：基础金币 × 1.5–4.0
+  - 三同钻 0.1%：基础钻石 × 0.3–1.0
+  - 三同点 8.9%：滑动额度 + Zipf(α=2, 1–20) 次
+  - 两同金 3.0%：基础金币 × 0.2
+  - 两同钻 1.0%：基础钻石 × 0.05
+  - 两同点 46.0%：滑动额度 +1 次
+  - 空转 40.0%
+- 完成目标**不固定送额度**；只有老虎机转出「点」才给滑动额度
+- 结果先结算写盘，再播动画；动画中途关掉不丢奖励、不重复发
+
+## 老虎机演出（对齐 AimLoot 原版）
+
+- **转轮**：Canvas 60fps 连续滚动，象牙白鼓面 + 深蓝字 + 上下暗角；满速 18 格/秒，起步 4s S 曲线加速；加速未满速时「停」按钮禁用，30s 兜底自动停
+- **停轴**：三轴同帧起刹，落定 4s / 5s / 6s；前两轴同号时第三轴按符号拉长（金 ×1.15、钻/点 ×1.25）
+- **近失**（前两轴同号、第三轴不同，约占 16%）：第三轴先停在“差 0.72 格”的过冲位 → 停驻 125ms → 520ms 回弹；停稳后 300ms 揭晓文案（金「差一点！」、钻/点「就差一点！」）并闪烁（金 5 次、钻/点 7 次，每 400ms）
+- **音效**：三轴各一条循环声（`slot_spin_a/b/c`，音量 0.45，停一轴停一条）、减速过格 `reel_tick`、停轴 `reel_stop`、悬念心跳 `suspense`、中奖 `slot_win`、近失 `near_miss` / `near_miss_high`
+- **中奖闪亮**：命中的转轮中线泛光（约 150ms 升亮）；空转无中奖音
+- 设置里可开关音效并调音量（默认开，80%）；震动反馈可在系统允许时生效
+
+## 内置浏览器模式（默认）
+
+- 首页「▶ 打开抖音（内置浏览器）」→ 打开 `DouyinActivity`，WebView 加载 `https://www.douyin.com/?recommend=1&from_nav=1`
+- 参考 Via 的交互：底部工具栏（后退 / 地址搜索框 / 前进提交 / 主页 / 菜单）
+- 工具栏用竖排布局**占据独立高度，不浮在网页上遮挡内容**；下滑收起时连同高度一起收回（网页自动扩展），上滑或回顶再展开
+- 地址框既能输网址也能输关键词：网址直达；关键词走抖音站内搜索
+- **默认桌面版 UA**（`DESKTOP_UA`）+ 984px 宽视口 + 双指缩放；菜单/长按 `⌂` 可切手机版 UA（`MOBILE_UA`）
+- 不跳 `m.douyin.com`（实测返回 404）
+- 菜单项：切换桌面/手机版、手机版首页、重新加载、复制链接、用系统浏览器打开（Via/Firefox）、清除网页数据、网页诊断、退出
+- 诊断弹窗包含：URL、页面标题、当前模式、**WebView 内核真实 UA**、媒体能力（`canPlayType` + `MediaSource.isTypeSupported` 对 H.264/H.265）和页面日志
+- 只允许 `*.douyin.com` / `*.iesdouyin.com` 在 WebView 内加载；拦截 `snssdk1128://` / `bytedance://` / `intent://` 等深链，不拉起抖音 App
+- 不拦截主文档请求（`shouldInterceptRequest` 会绕过 WebView 的 Cookie 处理，导致抖音反爬 Cookie 存不下、页面无限刷新）；UA 直接由 `WebSettings.setUserAgentString` 提供
+- `m.douyin.com` 目前返回 404，手机版入口改为 `www.douyin.com` + 手机 UA
+- 页面加载完成后通过 `evaluateJavascript` 注入 `assets/www/douyin-lock.js`
+- 额度读写通过 JsBridge `AimLootAndroid`：
+  - `getCredits()`：读取 `pendingCredits`
+  - `consumeCredit()`：原子扣 1 次（原本为 0 返回 -1）
+  - `exitBrowser()`：返回 AimLoot
+  - `reportScroll(y)` / `reportMedia(json)`：滚动手势与媒体能力上报
+- 每滑动一次（视频元素/currentSrc 变化）扣 1 次额度；额度为 0 时全屏遮罩、暂停静音视频、拦截 touchmove 等；点击遮罩按钮或悬浮徽章「🔒 N」面板里的返回按钮返回首页
+- 登录 Cookie 保存在 App 私有 WebView 数据里，只手动在官方网页登录
+- 返回首页时 `MainActivity.onResume` 调用 `window.__aimlootRefresh()` 刷新被扣减的额度
+
+## Via 模式（可选）
+
+- 设置 → 网页锁模式 → 勾选「Via 模式」（`allowViaPoll`，默认 **关闭**）
+- 关闭时 `GET /poll` 永远返回 `{"pending":0}`，防止 Via 脚本把内置浏览器的额度抢走
+- 打开后：Via 脚本 `via/webpage-lock.user.js` 每 3 秒轮询 `127.0.0.1:8765/poll`，一次取走全部 `pendingCredits`
+- 内置浏览器与 Via 模式不要同时用
+
+## 产物
+
+- APK：`~/AimLootMobile/AimLootMobile.apk`（已复制到 `/sdcard/Download/AimLootMobile.apk`）
+- Via 用户脚本：`~/AimLootMobile/via/webpage-lock.user.js`（已复制到 `/sdcard/Download/webpage-lock.user.js`）
+
+## 安装
+
+1. 点开 `/sdcard/Download/AimLootMobile.apk` 安装（允许未知来源）。
+2. 打开 AimLoot，允许通知权限；看到前台服务通知「AimLoot 运行中」。
+3. 建议在系统设置里把 AimLoot 设为「不受电池优化限制」。
+4. 首页点「▶ 打开抖音（内置浏览器）」，在抖音网页里手动登录/浏览。
+5. 额度为 0 时会被锁；返回 AimLoot 完成目标/子目标，触发老虎机并转出「点」→ 额度增加 → 再进内置浏览器即可滑动对应次数。
+6. 想用 Via：设置里打开 Via 模式，并在 Via 里添加 `webpage-lock.user.js`（匹配 `www.douyin.com` / `m.douyin.com`）。
+
+## 目录结构
+
+```
+AimLootMobile/
+├── AndroidManifest.xml
+├── res/                         图标/主题/字符串
+├── assets/www/
+│   ├── index.html
+│   ├── style.css
+│   ├── config.js                概率/奖励 + 转轮动画参数
+│   ├── app.js                   首页逻辑 + 转轮引擎 + 音效管理
+│   ├── sounds/                  老虎机音效（来自 AimLoot 仓库 assets/sounds）
+│   └── douyin-lock.js           注入到内置浏览器抖音页面的锁定脚本
+├── java/com/aimloot/mobile/
+│   ├── MainActivity.java        首页 WebView + AppBridge(openBrowser) + onResume 刷新
+│   ├── DouyinActivity.java      内置浏览器 WebView + LockBridge + 注入脚本 + 深链拦截
+│   ├── BridgeService.java       前台服务（specialUse）
+│   ├── LocalServer.java         127.0.0.1:8765 HTTP 服务（/poll + /api/state）
+│   └── StateStore.java          data.json 原子读写 + getCredits/consumeCredit
+├── via/webpage-lock.user.js     Via 网页锁脚本（可选）
+├── tools/zipalign.py            纯 Python 对齐 + resources.arsc 不压缩
+├── build.sh                     一键打包
+└── aimloot.keystore             自动生成的签名密钥（请保留，升级要同一份）
+```
+
+## 本地接口
+
+- `GET /poll`：仅在设置 `allowViaPoll=true` 时取走并清零 `pendingCredits`；只允许抖音 Origin 或无 Origin 请求
+- `GET /api/state`：读取状态（需要 `X-AimLoot: 1`）
+- `POST /api/state`：保存状态（需要 `X-AimLoot: 1` 和 `Content-Type: application/json`）
+
+## 重新打包
+
+```bash
+cd ~/AimLootMobile
+./build.sh
+```
+
+依赖：`openjdk-21 aapt2 d8 apksigner zip unzip`，以及 `~/android-sdk/android.jar`（platform-35）。
+
+## 音效来源
+
+`assets/www/sounds/` 下的 wav 来自 AimLoot 仓库（GPL-2.0）的 `assets/sounds/`：`slot_spin_a/b/c`、`reel_tick`、`reel_stop`、`slot_win`、`near_miss`、`near_miss_high`、`near_miss_low`、`suspense`。发布时保留来源与许可证说明。
+
+## 已知限制
+
+- 只能锁 App 内浏览器里的抖音网页；锁不了系统抖音 App 或外部浏览器（外部用 Via 模式）
+- 抖音移动网页可能要求登录/验证码、引导去 App、页面结构随版本变化；`douyin-lock.js` 的滑动检测可能需要按真机页面微调
+- WebView 视频播放/全屏/性能受系统 Android System WebView 影响
+- App 被系统杀后台后本地 HTTP 不可用（内置浏览器模式不需要 HTTP，只在前台使用）
+- 所有数据仅在本机；卸载/清除应用数据会清空目标、金币、历史、抖音登录态

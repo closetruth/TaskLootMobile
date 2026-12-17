@@ -1,0 +1,1238 @@
+"use strict";
+
+/* AimLoot Mobile 前端逻辑
+ * 关键规则：
+ *  - 完成目标/子目标：基础奖励入账；按概率触发老虎机（50% + 4 次内保底）
+ *  - 老虎机三符号：金 / 钻 / 点；只有「点」给 Via 网页锁加滑动额度
+ *  - 所有随机结果先结算并写盘，再播放动画，关闭动画不丢奖励
+ */
+
+const CFG = window.AIMLOOT_CONFIG;
+
+const SYMBOLS = {
+  gold: { ch: "金", cls: "sym-gold" },
+  diamond: { ch: "钻", cls: "sym-diamond" },
+  point: { ch: "点", cls: "sym-point" },
+};
+const ALL_SYMBOLS = ["gold", "diamond", "point"];
+
+let state = null;
+let activeTab = "today";
+let persistChain = Promise.resolve();
+let lastPersistAt = 0;
+let syncing = false;
+let toastTimer = null;
+let slotState = null;
+let rafId = null;
+
+// ---------- 工具函数 ----------
+
+function todayStr() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return d.getFullYear() + "-" + m + "-" + day;
+}
+
+function uid(prefix) {
+  return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function round(n, digits) {
+  const p = Math.pow(10, digits);
+  return Math.round((Number(n) || 0) * p) / p;
+}
+
+function fmt(n) {
+  n = Number(n) || 0;
+  if (Math.abs(n - Math.round(n)) < 1e-9) return String(Math.round(n));
+  return String(Number(n.toFixed(3)));
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+function clamp(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+function randRange(lo, hi) {
+  return lo + Math.random() * (hi - lo);
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2300);
+}
+
+// ---------- 状态 ----------
+
+function defaultState() {
+  return {
+    version: 1,
+    goals: [],
+    inventory: { gold: 0, diamond: 0 },
+    slot: { pity: 0, history: [] },
+    settings: {
+      triggerChance: CFG.defaultTriggerChance,
+      pityLimit: CFG.defaultPityLimit,
+      allowViaPoll: false,
+      soundEnabled: true,
+      soundVolume: 0.8,
+    },
+    daily: { date: todayStr(), completed: 0, grantedCredits: 0 },
+    pendingCredits: 0,
+  };
+}
+
+function normalizeState(raw) {
+  const base = defaultState();
+  if (!raw || typeof raw !== "object") return base;
+
+  const s = base;
+  s.goals = Array.isArray(raw.goals) ? raw.goals
+    .filter((g) => g && typeof g.id === "string")
+    .map((g) => {
+      const isSub = !!g.parentId;
+      const defReward = isSub ? CFG.subtaskReward : CFG.topReward;
+      const rw = g.reward && typeof g.reward === "object" ? g.reward : {};
+      return {
+        id: g.id,
+        title: String(g.title || ""),
+        parentId: g.parentId || null,
+        done: !!g.done,
+        createdAt: Number(g.createdAt) || Date.now(),
+        doneAt: g.doneAt || null,
+        reward: {
+          gold: typeof rw.gold === "number" ? rw.gold : defReward.gold,
+          diamond: typeof rw.diamond === "number" ? rw.diamond : defReward.diamond,
+        },
+      };
+    }) : [];
+
+  const inv = raw.inventory && typeof raw.inventory === "object" ? raw.inventory : {};
+  s.inventory = {
+    gold: Number(inv.gold) || 0,
+    diamond: Number(inv.diamond) || 0,
+  };
+
+  const slot = raw.slot && typeof raw.slot === "object" ? raw.slot : {};
+  s.slot = {
+    pity: Math.max(0, parseInt(slot.pity, 10) || 0),
+    history: Array.isArray(slot.history) ? slot.history.slice(0, 50) : [],
+  };
+
+  const set = raw.settings && typeof raw.settings === "object" ? raw.settings : {};
+  let chance = Number(set.triggerChance);
+  if (!Number.isFinite(chance)) chance = CFG.defaultTriggerChance;
+  let pityLimit = parseInt(set.pityLimit, 10);
+  if (!Number.isFinite(pityLimit)) pityLimit = CFG.defaultPityLimit;
+  let soundVolume = Number(set.soundVolume);
+  if (!Number.isFinite(soundVolume)) soundVolume = 0.8;
+  s.settings = {
+    triggerChance: clamp(chance, 0.05, 1),
+    pityLimit: clamp(pityLimit, 2, 10),
+    allowViaPoll: !!set.allowViaPoll,
+    soundEnabled: set.soundEnabled !== false,
+    soundVolume: clamp(soundVolume, 0, 1),
+  };
+
+  const daily = raw.daily && typeof raw.daily === "object" ? raw.daily : {};
+  s.daily = {
+    date: typeof daily.date === "string" ? daily.date : todayStr(),
+    completed: Number(daily.completed) || 0,
+    grantedCredits: Number(daily.grantedCredits) || 0,
+  };
+
+  s.pendingCredits = Math.max(0, parseInt(raw.pendingCredits, 10) || 0);
+  return s;
+}
+
+function ensureDaily() {
+  const today = todayStr();
+  if (!state.daily || state.daily.date !== today) {
+    state.daily = { date: today, completed: 0, grantedCredits: 0 };
+    return true;
+  }
+  return false;
+}
+
+// ---------- 与本地服务通信 ----------
+
+async function apiGetState() {
+  const r = await fetch("/api/state", {
+    headers: { "X-AimLoot": "1" },
+    cache: "no-store",
+  });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+async function apiSave(payload) {
+  const r = await fetch("/api/state", {
+    method: "POST",
+    headers: { "X-AimLoot": "1", "Content-Type": "application/json" },
+    body: payload,
+  });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+}
+
+function persist() {
+  const payload = JSON.stringify(state);
+  lastPersistAt = Date.now();
+  persistChain = persistChain
+    .then(() => apiSave(payload))
+    .catch((e) => {
+      console.error("save failed", e);
+      showToast("保存失败：" + e.message);
+    });
+  return persistChain;
+}
+
+// 定期同步 pendingCredits（Via 的 /poll 会把服务端的 pendingCredits 清零）
+async function syncPending() {
+  if (!state || syncing) return;
+  if (Date.now() - lastPersistAt < 1500) return;
+  syncing = true;
+  try {
+    const raw = await apiGetState();
+    const serverPending = Math.max(0, parseInt(raw.pendingCredits, 10) || 0);
+    if (serverPending !== state.pendingCredits) {
+      state.pendingCredits = serverPending;
+      renderHeader();
+    }
+    if (state.daily.date !== todayStr()) {
+      ensureDaily();
+      await persist();
+      renderAll();
+    }
+  } catch (e) {
+    // 静默
+  } finally {
+    syncing = false;
+  }
+}
+
+// ---------- 目标完成与老虎机结算 ----------
+
+function effBase(v) {
+  return Number(v) > 0 ? Number(v) : CFG.fallbackBase;
+}
+
+function drawOutcome() {
+  const total = CFG.slotWeights.reduce((s, x) => s + x[1], 0);
+  let r = Math.random() * total;
+  for (const [name, w] of CFG.slotWeights) {
+    if (r < w) return name;
+    r -= w;
+  }
+  return CFG.slotWeights[CFG.slotWeights.length - 1][0];
+}
+
+function pickOther(sym) {
+  const rest = ALL_SYMBOLS.filter((s) => s !== sym);
+  return rest[Math.floor(Math.random() * rest.length)];
+}
+
+// 两同微奖：同号出现在哪两轴随机（[0,1] 时才会触发近失演出）
+function makePair(sym) {
+  const other = pickOther(sym);
+  const positions = [[0, 1], [0, 2], [1, 2]][Math.floor(Math.random() * 3)];
+  const arr = [other, other, other];
+  arr[positions[0]] = sym;
+  arr[positions[1]] = sym;
+  return arr;
+}
+
+function symbolsFor(outcome) {
+  switch (outcome) {
+    case "coin_triple":
+      return ["gold", "gold", "gold"];
+    case "diamond_triple":
+      return ["diamond", "diamond", "diamond"];
+    case "point_triple":
+      return ["point", "point", "point"];
+    case "coin_pair":
+      return makePair("gold");
+    case "diamond_pair":
+      return makePair("diamond");
+    case "point_pair":
+      return makePair("point");
+    default: {
+      const arr = ALL_SYMBOLS.slice();
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+      }
+      return arr;
+    }
+  }
+}
+
+function drawZipf() {
+  const max = CFG.pointTripleMax;
+  const alpha = CFG.pointTripleAlpha;
+  const weights = [];
+  let total = 0;
+  for (let k = 1; k <= max; k++) {
+    const w = Math.pow(k, -alpha);
+    weights.push(w);
+    total += w;
+  }
+  let r = Math.random() * total;
+  for (let k = 1; k <= max; k++) {
+    if (r < weights[k - 1]) return k;
+    r -= weights[k - 1];
+  }
+  return 1;
+}
+
+function settleSpin(g, base, forced) {
+  const outcome = drawOutcome();
+  const symbols = symbolsFor(outcome);
+  const prizes = { gold: 0, diamond: 0, credits: 0 };
+
+  switch (outcome) {
+    case "coin_triple":
+      prizes.gold = round(
+        effBase(base.gold) * randRange(CFG.coinTripleRange[0], CFG.coinTripleRange[1]), 4);
+      break;
+    case "diamond_triple":
+      prizes.diamond = round(
+        effBase(base.diamond) * randRange(CFG.diamondTripleRange[0], CFG.diamondTripleRange[1]), 4);
+      break;
+    case "point_triple":
+      prizes.credits = drawZipf();
+      break;
+    case "coin_pair":
+      prizes.gold = round(effBase(base.gold) * CFG.coinPairMult, 4);
+      break;
+    case "diamond_pair":
+      prizes.diamond = round(effBase(base.diamond) * CFG.diamondPairMult, 4);
+      break;
+    case "point_pair":
+      prizes.credits = 1;
+      break;
+    default:
+      break;
+  }
+
+  // 先结算（写进 state），动画只是演出
+  state.inventory.gold = round(state.inventory.gold + prizes.gold, 4);
+  state.inventory.diamond = round(state.inventory.diamond + prizes.diamond, 4);
+  if (prizes.credits > 0) {
+    state.pendingCredits = (state.pendingCredits || 0) + prizes.credits;
+    state.daily.grantedCredits = (state.daily.grantedCredits || 0) + prizes.credits;
+  }
+
+  const entry = {
+    id: uid("s"),
+    at: Date.now(),
+    goalId: g.id,
+    goalTitle: g.title,
+    outcome,
+    symbols,
+    forced: !!forced,
+    prizes: {
+      gold: round(prizes.gold, 4),
+      diamond: round(prizes.diamond, 4),
+      credits: prizes.credits,
+    },
+  };
+  state.slot.history.unshift(entry);
+  if (state.slot.history.length > 30) state.slot.history.length = 30;
+  return entry;
+}
+
+function completeGoal(id) {
+  const g = state.goals.find((x) => x.id === id);
+  if (!g || g.done) return;
+
+  const subs = state.goals.filter((x) => x.parentId === id);
+  if (subs.some((s) => !s.done)) {
+    showToast("请先完成所有子目标");
+    return;
+  }
+
+  ensureDaily();
+  g.done = true;
+  g.doneAt = Date.now();
+
+  const reward = g.reward || (g.parentId ? CFG.subtaskReward : CFG.topReward);
+  state.inventory.gold = round(state.inventory.gold + reward.gold, 4);
+  state.inventory.diamond = round(state.inventory.diamond + reward.diamond, 4);
+  state.daily.completed += 1;
+
+  const settings = state.settings;
+  const pityBefore = state.slot.pity || 0;
+  const limit = settings.pityLimit;
+  const forced = pityBefore + 1 >= limit;
+  const triggered = forced || Math.random() < settings.triggerChance;
+
+  let entry = null;
+  if (triggered) {
+    state.slot.pity = 0;
+    entry = settleSpin(g, reward, forced);
+  } else {
+    state.slot.pity = pityBefore + 1;
+  }
+
+  persist();
+  renderAll();
+
+  if (entry) {
+    openSlot(entry);
+  } else {
+    const left = Math.max(1, limit - state.slot.pity);
+    showToast(`「${g.title}」完成 · 金币+${fmt(reward.gold)} 钻石+${fmt(reward.diamond)} · 未触发老虎机（再 ${left} 次内必出）`);
+  }
+}
+
+function describeEntry(entry) {
+  const p = entry.prizes || {};
+  switch (entry.outcome) {
+    case "coin_triple":
+      return `三同金！额外 +${fmt(p.gold)} 金币`;
+    case "diamond_triple":
+      return `三同钻！额外 +${fmt(p.diamond)} 钻石`;
+    case "point_triple":
+      return `三同点！获得 ${p.credits} 次滑动额度`;
+    case "coin_pair":
+      return `两同金！+${fmt(p.gold)} 金币`;
+    case "diamond_pair":
+      return `两同钻！+${fmt(p.diamond)} 钻石`;
+    case "point_pair":
+      return "两同点！获得 1 次滑动额度";
+    case "blank":
+      return "三个都不一样，空转…下次再来";
+    default:
+      return "开奖完成";
+  }
+}
+
+// ---------- 音效 ----------
+
+const Sound = (() => {
+  const loops = {};
+  let enabled = true;
+  let volume = 0.8;
+
+  function url(name) { return "sounds/" + name; }
+
+  function setEnabled(v) {
+    const next = !!v;
+    if (next === enabled) return;
+    enabled = next;
+    if (!enabled) stopAllLoops();
+  }
+
+  function setVolume(v) {
+    volume = clamp(Number(v) || 0, 0, 1);
+    Object.keys(loops).forEach((k) => {
+      const a = loops[k];
+      if (!a) return;
+      a.volume = clamp(volume * (a._volScale || 1), 0, 1);
+    });
+  }
+
+  function playLoop(key, name, volScale) {
+    if (!enabled) return;
+    let a = loops[key];
+    if (!a) {
+      a = new Audio(url(name));
+      a.loop = true;
+      a.preload = "auto";
+      loops[key] = a;
+    }
+    a._volScale = volScale == null ? 1 : volScale;
+    a.volume = clamp(volume * a._volScale, 0, 1);
+    try { a.currentTime = 0; } catch (e) {}
+    try {
+      const p = a.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+  }
+
+  function stopLoop(key) {
+    const a = loops[key];
+    if (!a) return;
+    try { a.pause(); a.currentTime = 0; } catch (e) {}
+  }
+
+  function stopAllLoops() {
+    Object.keys(loops).forEach(stopLoop);
+  }
+
+  function playOne(name, volScale) {
+    if (!enabled) return;
+    try {
+      const a = new Audio(url(name));
+      a.preload = "auto";
+      a.volume = clamp(volume * (volScale == null ? 1 : volScale), 0, 1);
+      const p = a.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+  }
+
+  return {
+    setEnabled: setEnabled,
+    setVolume: setVolume,
+    playLoop: playLoop,
+    stopLoop: stopLoop,
+    stopAllLoops: stopAllLoops,
+    playOne: playOne,
+  };
+})();
+
+// ---------- 转轮绘制 ----------
+
+const REEL_W = 88;
+const REEL_H = 132;
+const CELL_H = 44;
+const STRIP = CFG.physicalStrip;
+const STRIP_LEN = STRIP.length;
+
+const SYM_DRAW = {
+  gold: { ch: "金", color: "#8a6400", glow: "#f5c842" },
+  diamond: { ch: "钻", color: "#0b6e96", glow: "#5ec8f2" },
+  point: { ch: "点", color: "#b3541e", glow: "#ff9f43" },
+};
+
+function setupCanvas(canvas) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const w = Math.round(REEL_W * dpr);
+  const h = Math.round(REEL_H * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return ctx;
+}
+
+function drawReelCanvas(canvas, offset, flashColor, flashStrength) {
+  const ctx = setupCanvas(canvas);
+  ctx.clearRect(0, 0, REEL_W, REEL_H);
+  ctx.fillStyle = "#f5f2e2";
+  ctx.fillRect(0, 0, REEL_W, REEL_H);
+
+  const base = Math.floor(offset);
+  const frac = offset - base;
+
+  if (flashColor && flashStrength > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, flashStrength) * 0.26;
+    ctx.fillStyle = flashColor;
+    ctx.fillRect(0, CELL_H, REEL_W, CELL_H);
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = "#333333";
+  ctx.lineWidth = 1;
+  for (let r = 1; r < 3; r++) {
+    const y = Math.round(r * CELL_H) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(REEL_W, y);
+    ctx.stroke();
+  }
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = '900 30px -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+  for (let k = -1; k <= 2; k++) {
+    const idx = (((base + k) % STRIP_LEN) + STRIP_LEN) % STRIP_LEN;
+    const info = SYM_DRAW[STRIP[idx]];
+    const y = (k + 1 + frac) * CELL_H + CELL_H / 2;
+    ctx.fillStyle = info ? info.color : "#09384e";
+    ctx.fillText(info ? info.ch : "?", REEL_W / 2, y);
+  }
+
+  let g = ctx.createLinearGradient(0, 0, 0, CELL_H * 0.55);
+  g.addColorStop(0, "rgba(0,0,0,0.42)");
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, REEL_W, CELL_H * 0.55);
+
+  g = ctx.createLinearGradient(0, REEL_H - CELL_H * 0.55, 0, REEL_H);
+  g.addColorStop(0, "rgba(0,0,0,0)");
+  g.addColorStop(1, "rgba(0,0,0,0.42)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, REEL_H - CELL_H * 0.55, REEL_W, CELL_H * 0.55);
+}
+
+// ---------- 老虎机动画（参考 AimLoot 原版） ----------
+
+function reelStopDurationMs(index, suspenseSym) {
+  const base = CFG.reelStopMs[Math.min(index, CFG.reelStopMs.length - 1)];
+  if (!suspenseSym) return base;
+  return base * (CFG.suspenseStopScale[suspenseSym] || 1);
+}
+
+// 找停点：物理带上第一个满足条件的格子（近失时要求上一格是"差一点"的符号）
+function findStopTarget(curOffset, minDist, finalSym, grazeSym) {
+  const start = Math.ceil(curOffset + minDist);
+  const scan = (needGraze) => {
+    for (let step = 0; step < STRIP_LEN * 12; step++) {
+      const idx = start + step;
+      const sym = STRIP[(((idx % STRIP_LEN) + STRIP_LEN) % STRIP_LEN)];
+      if (sym !== finalSym) continue;
+      if (needGraze) {
+        const prev = STRIP[((((idx - 1) % STRIP_LEN) + STRIP_LEN) % STRIP_LEN)];
+        if (prev !== grazeSym) continue;
+      }
+      return idx;
+    }
+    return null;
+  };
+  let t = grazeSym ? scan(true) : null;
+  if (t == null) t = scan(false);
+  if (t == null) t = start + 1;
+  return t;
+}
+
+function stopAllReels(s, now) {
+  if (!s || s.closed) return;
+  if (s.phase !== "ready") return; // 加速未满速不允许停
+  s.phase = "stopping";
+  if (s.stopBtn) s.stopBtn.disabled = true;
+  if (s.autoStopTimer) {
+    clearTimeout(s.autoStopTimer);
+    s.autoStopTimer = null;
+  }
+
+  const syms = s.entry.symbols;
+  const suspenseSym = syms[0] === syms[1] ? syms[0] : null;
+  const nearMiss = suspenseSym !== null && syms[2] !== syms[0];
+
+  if (suspenseSym && (CFG.suspenseHeartbeatSymbols || []).indexOf(suspenseSym) >= 0) {
+    Sound.playOne("suspense.wav");
+  }
+
+  for (let i = 0; i < 3; i++) {
+    const r = s.reels[i];
+    const dur = reelStopDurationMs(i, i === 2 ? suspenseSym : null);
+    const minDist = CFG.spinCellsPerSec * (dur / 1000) / 2 + 0.5;
+    const graze = (i === 2 && nearMiss) ? suspenseSym : null;
+    const t = findStopTarget(r.offset, minDist, syms[i], graze);
+    const isNear = i === 2 && nearMiss;
+    r.finalTarget = t;
+    r.parkTarget = isNear ? t + CFG.nudgeCells : t;
+    r.target = r.parkTarget;
+    r.isNearMissReel = isNear;
+    r.duration = dur;
+    r.dist = Math.max(0.001, r.target - r.offset);
+    r.p = clamp(1 - r.dist / (CFG.spinCellsPerSec * (dur / 1000)), 0.05, 0.75);
+    r.phase = "stopping";
+  }
+}
+
+function finishReelStop(s, r, now) {
+  Sound.playOne("reel_stop.wav");
+  const idx = s.reels.indexOf(r);
+  Sound.stopLoop("spin" + idx);
+  try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) {}
+
+  if (r.isNearMissReel) {
+    r.phase = "nudging";
+    r.nudgeStart = now;
+    r.offset = r.parkTarget;
+  } else {
+    r.phase = "stopped";
+  }
+
+  s.stoppedCount += 1;
+  if (s.stoppedCount >= 3) slotAllStopped(s, now);
+}
+
+function slotAllStopped(s, now) {
+  if (!s || s.resultShown) return;
+  s.resultShown = true;
+  Sound.stopAllLoops();
+
+  const entry = s.entry;
+  const syms = entry.symbols;
+  const triple = syms[0] === syms[1] && syms[1] === syms[2];
+  const nearMiss = syms[0] === syms[1] && syms[2] !== syms[0];
+
+  let matchSym = null;
+  if (triple) {
+    matchSym = syms[0];
+  } else {
+    const counts = {};
+    syms.forEach((x) => { counts[x] = (counts[x] || 0) + 1; });
+    matchSym = Object.keys(counts).filter((k) => counts[k] >= 2)[0] || null;
+  }
+  if (matchSym && SYM_DRAW[matchSym]) {
+    for (let i = 0; i < 3; i++) {
+      s.reels[i].flashColor = SYM_DRAW[matchSym].glow;
+      s.reels[i].flashStrength = 0;
+    }
+    s.flashStart = now;
+  }
+
+  const resultEl = document.getElementById("slotResult");
+  resultEl.textContent = describeEntry(entry);
+  resultEl.style.color = matchSym && SYM_DRAW[matchSym] ? SYM_DRAW[matchSym].glow : "#98a1b5";
+
+  if (entry.outcome !== "blank") {
+    Sound.playOne("slot_win.wav");
+    try { if (navigator.vibrate) navigator.vibrate([25, 40, 25]); } catch (e) {}
+  }
+
+  if (s.stopBtn) s.stopBtn.classList.add("hidden");
+  if (s.closeBtn) s.closeBtn.classList.remove("hidden");
+
+  const label = document.getElementById("nearMissLabel");
+  label.classList.add("hidden");
+  label.textContent = "";
+  if (nearMiss) {
+    s.nearMissTimer = setTimeout(() => showNearMiss(s), CFG.nearMissDelayMs);
+  }
+}
+
+function showNearMiss(s) {
+  if (!slotState || slotState !== s || s.closed) return;
+  const pairSym = s.entry.symbols[0];
+  const label = document.getElementById("nearMissLabel");
+  const color = (CFG.nearMissColors || {})[pairSym] || "#ff9f43";
+  const size = (CFG.nearMissFontSizes || {})[pairSym] || 16;
+  label.textContent = (CFG.nearMissTexts || {})[pairSym] || "差一点！";
+  label.style.color = color;
+  label.style.fontSize = size + "px";
+  label.classList.remove("hidden");
+
+  Sound.playOne((CFG.nearMissSounds || {})[pairSym] || "near_miss.wav");
+  try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
+
+  let left = (CFG.nearMissBlinkCount || {})[pairSym] || 5;
+  s.blinkTimer = setInterval(() => {
+    left -= 1;
+    if (left <= 0) {
+      clearInterval(s.blinkTimer);
+      s.blinkTimer = null;
+      label.style.color = color;
+      return;
+    }
+    label.style.color = (left % 2) ? color : "#5a5e6e";
+  }, CFG.nearMissBlinkMs);
+}
+
+function slotLoop(now) {
+  const s = slotState;
+  if (!s || s.closed) return;
+  if (!s.lastFrame) s.lastFrame = now;
+  const dt = Math.min(0.05, Math.max(0.001, (now - s.lastFrame) / 1000));
+  s.lastFrame = now;
+  let active = false;
+
+  if (s.phase === "accel") {
+    const u = Math.min(1, (now - s.startAt) / CFG.spinAccelMs);
+    const factor = u <= 0 ? 0 : u >= 1 ? 1 : (3 * u * u - 2 * u * u * u);
+    const speed = CFG.spinCellsPerSec * factor;
+    for (const r of s.reels) {
+      r.offset += speed * dt;
+      r.speed = speed;
+    }
+    if (u >= 1) {
+      s.phase = "ready";
+      if (s.stopBtn) s.stopBtn.disabled = false;
+    }
+    active = true;
+  } else if (s.phase === "ready") {
+    for (const r of s.reels) {
+      r.offset += CFG.spinCellsPerSec * dt;
+      r.speed = CFG.spinCellsPerSec;
+    }
+    active = true;
+  } else if (s.phase === "stopping") {
+    let moving = false;
+    for (const r of s.reels) {
+      if (r.phase === "stopping") {
+        const remaining = r.target - r.offset;
+        if (remaining <= 1e-6) {
+          r.offset = r.target;
+          finishReelStop(s, r, now);
+        } else {
+          const speed = CFG.spinCellsPerSec * Math.pow(Math.max(remaining / r.dist, 1e-9), r.p);
+          const step = Math.min(remaining, speed * dt);
+          const prevCell = Math.floor(r.offset);
+          r.offset += step;
+          if (Math.floor(r.offset) !== prevCell && speed <= CFG.tickSoundCellsPerSec) {
+            Sound.playOne("reel_tick.wav", 0.55);
+          }
+          moving = true;
+        }
+      } else if (r.phase === "nudging") {
+        const t = now - r.nudgeStart;
+        const holdMs = CFG.nudgeMs * CFG.nudgeHold;
+        if (t <= holdMs) {
+          r.offset = r.parkTarget;
+        } else {
+          const u = Math.min(1, (t - holdMs) / (CFG.nudgeMs - holdMs));
+          const ease = 1 - Math.pow(1 - u, 3);
+          r.offset = r.parkTarget - CFG.nudgeCells * ease;
+          if (u >= 1) {
+            r.offset = r.finalTarget;
+            r.phase = "stopped";
+          }
+        }
+        if (r.phase === "nudging") moving = true;
+      }
+    }
+    active = moving;
+  }
+
+  if (s.flashStart) {
+    const ft = now - s.flashStart;
+    for (const r of s.reels) {
+      if (r.flashColor) r.flashStrength = clamp(ft / 150, 0, 1);
+    }
+    if (ft < 150) active = true;
+  }
+
+  for (const r of s.reels) {
+    drawReelCanvas(r.canvas, r.offset, r.flashColor, r.flashStrength);
+  }
+
+  if (active) {
+    rafId = requestAnimationFrame(slotLoop);
+  } else {
+    if (s.phase === "stopping") s.phase = "done";
+    rafId = null;
+  }
+}
+
+function openSlot(entry) {
+  stopSlotAnimation();
+
+  const overlay = document.getElementById("slotOverlay");
+  const stopBtn = document.getElementById("slotStop");
+  const closeBtn = document.getElementById("slotClose");
+  const resultEl = document.getElementById("slotResult");
+  const nearLabel = document.getElementById("nearMissLabel");
+
+  document.getElementById("slotSub").textContent =
+    "完成：" + entry.goalTitle + (entry.forced ? " · 保底触发" : "");
+  resultEl.textContent = "转轮转动中…";
+  resultEl.style.color = "#e7ebf5";
+  nearLabel.classList.add("hidden");
+  nearLabel.textContent = "";
+  stopBtn.disabled = true;
+  stopBtn.classList.remove("hidden");
+  closeBtn.classList.add("hidden");
+  overlay.classList.remove("hidden");
+
+  const s = {
+    entry: entry,
+    reels: [0, 1, 2].map((i) => ({
+      canvas: document.getElementById("reel" + i),
+      offset: Math.floor(Math.random() * STRIP_LEN),
+      phase: "spin",
+      target: 0,
+      parkTarget: 0,
+      finalTarget: 0,
+      dist: 1,
+      p: 0.5,
+      speed: 0,
+      isNearMissReel: false,
+      nudgeStart: 0,
+      flashColor: null,
+      flashStrength: 0,
+    })),
+    phase: "accel",
+    startAt: performance.now(),
+    lastFrame: 0,
+    stoppedCount: 0,
+    resultShown: false,
+    closed: false,
+    flashStart: 0,
+    stopBtn: stopBtn,
+    closeBtn: closeBtn,
+    autoStopTimer: null,
+    nearMissTimer: null,
+    blinkTimer: null,
+  };
+  slotState = s;
+
+  for (const r of s.reels) drawReelCanvas(r.canvas, r.offset, null, 0);
+
+  Sound.playLoop("spin0", "slot_spin_a.wav", 0.45);
+  Sound.playLoop("spin1", "slot_spin_b.wav", 0.45);
+  Sound.playLoop("spin2", "slot_spin_c.wav", 0.45);
+
+  s.autoStopTimer = setTimeout(() => {
+    if (slotState === s && s.phase === "ready") stopAllReels(s, performance.now());
+  }, CFG.autoStopMs);
+
+  stopBtn.onclick = () => {
+    if (slotState === s) stopAllReels(s, performance.now());
+  };
+  closeBtn.onclick = closeSlot;
+
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(slotLoop);
+}
+
+function stopSlotAnimation() {
+  const s = slotState;
+  if (s) {
+    s.closed = true;
+    if (s.autoStopTimer) clearTimeout(s.autoStopTimer);
+    if (s.nearMissTimer) clearTimeout(s.nearMissTimer);
+    if (s.blinkTimer) clearInterval(s.blinkTimer);
+  }
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  Sound.stopAllLoops();
+  slotState = null;
+  try { if (navigator.vibrate) navigator.vibrate(0); } catch (e) {}
+}
+
+function closeSlot() {
+  stopSlotAnimation();
+  document.getElementById("slotOverlay").classList.add("hidden");
+  renderAll();
+  syncPending();
+}
+
+// ---------- 渲染 ----------
+
+function renderHeader() {
+  const d = state.daily || {};
+  document.getElementById("topCredit").textContent = state.pendingCredits || 0;
+  document.getElementById("creditBig").textContent = state.pendingCredits || 0;
+  document.getElementById("statCompleted").textContent = d.completed || 0;
+  document.getElementById("statGold").textContent = fmt(state.inventory.gold);
+  document.getElementById("statDiamond").textContent = fmt(state.inventory.diamond);
+
+  const p = state.slot.pity || 0;
+  const limit = state.settings.pityLimit;
+  const left = Math.max(1, limit - p);
+  document.getElementById("pityLine").textContent =
+    `老虎机保底：已连续 ${p} 次未触发，再 ${left} 次内必出`;
+
+  const openBtn = document.getElementById("openDouyinBtn");
+  if (openBtn) {
+    openBtn.textContent = "▶ 打开抖音（内置浏览器）· 剩余 " + (state.pendingCredits || 0) + " 次";
+  }
+}
+
+function renderHistory() {
+  const el = document.getElementById("historyList");
+  const list = state.slot.history || [];
+  if (!list.length) {
+    el.innerHTML = '<div class="empty">还没有开奖记录，去完成一个目标吧</div>';
+    return;
+  }
+  el.innerHTML = list.slice(0, 20).map((entry) => {
+    const syms = (entry.symbols || []).map((s) => {
+      const info = SYMBOLS[s];
+      return `<span class="${info ? info.cls : ""}">${info ? info.ch : "?"}</span>`;
+    }).join("");
+    const time = new Date(entry.at || Date.now());
+    const hh = String(time.getHours()).padStart(2, "0");
+    const mm = String(time.getMinutes()).padStart(2, "0");
+    return `<div class="history-item">
+      <div class="history-sym">${syms}</div>
+      <div class="history-main">
+        <div class="history-title">${escapeHtml(entry.goalTitle || "目标")}${entry.forced ? " · 保底" : ""}</div>
+        <div class="history-desc">${escapeHtml(describeEntry(entry))}</div>
+      </div>
+      <div class="history-time">${hh}:${mm}</div>
+    </div>`;
+  }).join("");
+}
+
+function renderGoals() {
+  const list = document.getElementById("goalList");
+  const tops = state.goals.filter((g) => !g.parentId);
+  if (!tops.length) {
+    list.innerHTML = '<div class="empty">还没有目标，先添加一个吧</div>';
+    return;
+  }
+  list.innerHTML = tops.map((g) => {
+    const subs = state.goals.filter((s) => s.parentId === g.id);
+    const doneSubs = subs.filter((s) => s.done).length;
+    const reward = g.reward || CFG.topReward;
+    const blocked = !g.done && subs.some((s) => !s.done);
+
+    const subsHtml = subs.length ? `<div class="sub-list">${subs.map((s) => {
+      const sr = s.reward || CFG.subtaskReward;
+      return `<div class="sub-row ${s.done ? "done" : ""}">
+        <button class="check ${s.done ? "done" : ""}" data-complete="${s.id}" ${s.done ? "disabled" : ""}>${s.done ? "✓" : ""}</button>
+        <div class="sub-title">${escapeHtml(s.title)}</div>
+        <div class="sub-reward">金${fmt(sr.gold)} 钻${fmt(sr.diamond)}</div>
+        <button class="icon-btn danger" data-del="${s.id}">×</button>
+      </div>`;
+    }).join("")}</div>` : "";
+
+    return `<div class="goal-card ${g.done ? "done" : ""}">
+      <div class="goal-head">
+        <button class="check ${g.done ? "done" : ""}" data-complete="${g.id}" ${g.done ? "disabled" : ""}>${g.done ? "✓" : ""}</button>
+        <div class="goal-main">
+          <div class="goal-title">${escapeHtml(g.title)}</div>
+          <div class="goal-meta">奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}${subs.length ? " · 子目标 " + doneSubs + "/" + subs.length : ""}</div>
+        </div>
+        <button class="icon-btn" data-add-sub="${g.id}" ${g.done ? "disabled" : ""}>＋子</button>
+        <button class="icon-btn danger" data-del="${g.id}">×</button>
+      </div>
+      ${subsHtml}
+      ${blocked ? '<div class="goal-note">先完成所有子目标，才能完成这个目标</div>' : ""}
+    </div>`;
+  }).join("");
+}
+
+function updatePityHint() {
+  const pct = Math.round(state.settings.triggerChance * 100);
+  document.getElementById("setChanceVal").textContent = pct + "%";
+  document.getElementById("pityHint").textContent =
+    `当前：每次完成有 ${pct}% 概率弹老虎机；连续 ${state.settings.pityLimit} 次内必出一次。`;
+}
+
+function renderSettings() {
+  document.getElementById("setChance").value = Math.round(state.settings.triggerChance * 100);
+  document.getElementById("setPity").value = state.settings.pityLimit;
+  document.getElementById("setVia").checked = !!state.settings.allowViaPoll;
+  document.getElementById("setSound").checked = state.settings.soundEnabled !== false;
+  document.getElementById("setVolume").value = Math.round((state.settings.soundVolume == null ? 0.8 : state.settings.soundVolume) * 100);
+  document.getElementById("setVolumeVal").textContent =
+    Math.round((state.settings.soundVolume == null ? 0.8 : state.settings.soundVolume) * 100) + "%";
+  updatePityHint();
+}
+
+function renderAll() {
+  ensureDaily();
+  if (state.settings) {
+    Sound.setEnabled(state.settings.soundEnabled !== false);
+    Sound.setVolume(state.settings.soundVolume == null ? 0.8 : state.settings.soundVolume);
+  }
+  renderHeader();
+  renderHistory();
+  renderGoals();
+  if (activeTab === "settings") renderSettings();
+  updatePityHint();
+}
+
+// ---------- 目标操作 ----------
+
+function addGoal() {
+  const input = document.getElementById("newGoalInput");
+  const title = input.value.trim();
+  if (!title) {
+    showToast("请输入目标名称");
+    return;
+  }
+  state.goals.push({
+    id: uid("g"),
+    title,
+    parentId: null,
+    done: false,
+    createdAt: Date.now(),
+    doneAt: null,
+    reward: Object.assign({}, CFG.topReward),
+  });
+  input.value = "";
+  input.blur();
+  persist();
+  renderAll();
+  showToast("已添加目标");
+}
+
+function addSubtask(parentId) {
+  const parent = state.goals.find((g) => g.id === parentId);
+  if (!parent) return;
+  const title = (prompt("子目标名称") || "").trim();
+  if (!title) return;
+  state.goals.push({
+    id: uid("s"),
+    title,
+    parentId,
+    done: false,
+    createdAt: Date.now(),
+    doneAt: null,
+    reward: Object.assign({}, CFG.subtaskReward),
+  });
+  persist();
+  renderAll();
+}
+
+function deleteGoal(id) {
+  const g = state.goals.find((x) => x.id === id);
+  if (!g) return;
+  const extra = g.parentId ? "" : "（连同子目标）";
+  if (!confirm(`确定删除「${g.title}」${extra}吗？`)) return;
+  state.goals = state.goals.filter((x) => x.id !== id && x.parentId !== id);
+  persist();
+  renderAll();
+}
+
+// ---------- 设置操作 ----------
+
+function bindEvents() {
+  document.getElementById("addGoalBtn").addEventListener("click", addGoal);
+  document.getElementById("newGoalInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") addGoal();
+  });
+
+  document.getElementById("openDouyinBtn").addEventListener("click", () => {
+    if (!(window.AimLootAndroid && typeof window.AimLootAndroid.openBrowser === "function")) {
+      showToast("内置浏览器仅 App 内可用（当前是网页预览）");
+      return;
+    }
+    const credits = state.pendingCredits || 0;
+    if (credits <= 0) {
+      if (!confirm("当前滑动额度为 0，打开后抖音会被锁定。\n\n仍要打开吗？（完成目标转老虎机可得额度）")) return;
+    }
+    window.AimLootAndroid.openBrowser();
+  });
+
+  document.getElementById("goalList").addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.complete && !btn.disabled) completeGoal(btn.dataset.complete);
+    else if (btn.dataset.addSub && !btn.disabled) addSubtask(btn.dataset.addSub);
+    else if (btn.dataset.del) deleteGoal(btn.dataset.del);
+  });
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeTab = btn.dataset.tab;
+      document.querySelectorAll(".tab-btn").forEach((b) =>
+        b.classList.toggle("active", b === btn));
+      document.querySelectorAll(".tab").forEach((sec) =>
+        sec.classList.toggle("active", sec.id === "tab-" + activeTab));
+      if (activeTab === "settings") renderSettings();
+    });
+  });
+
+  const setChance = document.getElementById("setChance");
+  setChance.addEventListener("input", () => {
+    document.getElementById("setChanceVal").textContent = setChance.value + "%";
+  });
+  setChance.addEventListener("change", () => {
+    state.settings.triggerChance = Number(setChance.value) / 100;
+    updatePityHint();
+    renderHeader();
+    persist();
+  });
+
+  const setPity = document.getElementById("setPity");
+  setPity.addEventListener("change", () => {
+    let v = parseInt(setPity.value, 10);
+    if (!Number.isFinite(v)) v = CFG.defaultPityLimit;
+    v = clamp(v, 2, 10);
+    setPity.value = v;
+    state.settings.pityLimit = v;
+    updatePityHint();
+    renderHeader();
+    persist();
+  });
+
+  const setSound = document.getElementById("setSound");
+  setSound.addEventListener("change", () => {
+    state.settings.soundEnabled = setSound.checked;
+    Sound.setEnabled(state.settings.soundEnabled);
+    persist();
+    showToast(state.settings.soundEnabled ? "音效已开启" : "音效已关闭");
+  });
+
+  const setVolume = document.getElementById("setVolume");
+  setVolume.addEventListener("input", () => {
+    document.getElementById("setVolumeVal").textContent = setVolume.value + "%";
+    Sound.setVolume(Number(setVolume.value) / 100);
+  });
+  setVolume.addEventListener("change", () => {
+    state.settings.soundVolume = Number(setVolume.value) / 100;
+    Sound.setVolume(state.settings.soundVolume);
+    persist();
+  });
+
+  const setVia = document.getElementById("setVia");
+  setVia.addEventListener("change", () => {
+    state.settings.allowViaPoll = setVia.checked;
+    persist();
+    showToast(setVia.checked ? "已开启 Via 模式：外部脚本可领取额度" : "已关闭 Via 模式：只用内置浏览器扣额度");
+  });
+
+  document.getElementById("exportBtn").addEventListener("click", () => {
+    document.getElementById("ioText").value = JSON.stringify(state, null, 2);
+    showToast("已导出到下方文本框，可复制保存");
+  });
+
+  document.getElementById("importBtn").addEventListener("click", () => {
+    try {
+      const raw = JSON.parse(document.getElementById("ioText").value);
+      state = normalizeState(raw);
+      ensureDaily();
+      persist();
+      renderAll();
+      showToast("导入成功");
+    } catch (e) {
+      showToast("导入失败：JSON 格式不对");
+    }
+  });
+
+  document.getElementById("clearTodayBtn").addEventListener("click", () => {
+    if (!confirm("清零今日完成数与今日发放额度统计？金币/钻石/额度不变。")) return;
+    state.daily = { date: todayStr(), completed: 0, grantedCredits: 0 };
+    persist();
+    renderAll();
+    showToast("今日统计已清零");
+  });
+
+  document.getElementById("resetAllBtn").addEventListener("click", () => {
+    if (!confirm("重置全部数据？目标、金币、钻石、额度、历史都会清空，无法恢复。")) return;
+    state = defaultState();
+    ensureDaily();
+    persist();
+    closeSlot();
+    renderAll();
+    showToast("已重置");
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") syncPending();
+  });
+}
+
+// 从内置浏览器返回首页时，由 Android onResume 主动调用：刷新被扣减后的额度
+window.__aimlootRefresh = async function () {
+  if (!state) return;
+  try {
+    const raw = await apiGetState();
+    state.pendingCredits = Math.max(0, parseInt(raw.pendingCredits, 10) || 0);
+    renderHeader();
+  } catch (e) {
+    // 静默
+  }
+};
+
+// ---------- 启动 ----------
+
+async function init() {
+  bindEvents();
+  try {
+    const raw = await apiGetState();
+    state = normalizeState(raw);
+    if (ensureDaily()) await persist();
+  } catch (e) {
+    console.error("load failed", e);
+    state = defaultState();
+    ensureDaily();
+    showToast("读取存档失败，使用临时状态");
+  }
+  renderAll();
+  setInterval(syncPending, 3000);
+}
+
+init();
