@@ -196,3 +196,19 @@ main { padding: 6px 16px 16px; }
 
 .btn:disabled { opacity: .45; }
 .slot-card .btn { transition: opacity .15s; }
+
+.reward-strip {
+  position: sticky; top: 0; z-index: 4;
+  margin: 0 -16px 12px; padding: 12px 16px 10px;
+  background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.rs-main { display: flex; align-items: baseline; justify-content: space-between; }
+.rs-label { font-size: 12px; color: var(--muted); letter-spacing: 1px; }
+.rs-value { font-size: 36px; line-height: 1; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+.rs-cells { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.rs-cell { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 7px 8px; }
+.rs-cell span { display: block; font-size: 11px; color: var(--muted); }
+.rs-cell b { display: block; font-size: 18px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.rs-cell b.gold { color: var(--gold); }
+.rs-cell b.diamond { color: var(--diamond); }
+.rs-pity { font-size: 11px; color: #ffcf7a; margin-top: 8px; min-height: 15px; }
