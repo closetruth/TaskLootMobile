@@ -29,17 +29,16 @@
 
 ## 内置浏览器模式（默认）
 
-- 首页「▶ 打开抖音（内置浏览器）」→ 打开 `DouyinActivity`，WebView 加载 `https://www.douyin.com/?recommend=1&from_nav=1`
+- 首页「▶ 打开抖音（内置浏览器）」→ 打开 `DouyinActivity`，WebView 默认加载 `https://www.douyin.com/?recommend=1&from_nav=1`（`m.douyin.com` 服务器端实测 404，不可用）
 - 参考 Via 的交互：底部工具栏（后退 / 地址搜索框 / 前进提交 / 主页 / 菜单）
 - 工具栏用竖排布局**占据独立高度，不浮在网页上遮挡内容**；下滑收起时连同高度一起收回（网页自动扩展），上滑或回顶再展开
 - 地址框既能输网址也能输关键词：网址直达；关键词走抖音站内搜索
-- **默认桌面版 UA**（`DESKTOP_UA`）+ 984px 宽视口 + 双指缩放；菜单/长按 `⌂` 可切手机版 UA（`MOBILE_UA`）
-- 不跳 `m.douyin.com`（实测返回 404）
+- **默认手机版 UA**（`MOBILE_UA`）；菜单或长按 `⌂` 可切到桌面版 UA（`DESKTOP_UA`，宽视口 + 双指缩放）
+- 
 - 菜单项：切换桌面/手机版、手机版首页、重新加载、复制链接、用系统浏览器打开（Via/Firefox）、清除网页数据、网页诊断、退出
 - 诊断弹窗包含：URL、页面标题、当前模式、**WebView 内核真实 UA**、媒体能力（`canPlayType` + `MediaSource.isTypeSupported` 对 H.264/H.265）和页面日志
 - 只允许 `*.douyin.com` / `*.iesdouyin.com` 在 WebView 内加载；拦截 `snssdk1128://` / `bytedance://` / `intent://` 等深链，不拉起抖音 App
 - 不拦截主文档请求（`shouldInterceptRequest` 会绕过 WebView 的 Cookie 处理，导致抖音反爬 Cookie 存不下、页面无限刷新）；UA 直接由 `WebSettings.setUserAgentString` 提供
-- `m.douyin.com` 目前返回 404，手机版入口改为 `www.douyin.com` + 手机 UA
 - 页面加载完成后通过 `evaluateJavascript` 注入 `assets/www/douyin-lock.js`
 - 额度读写通过 JsBridge `AimLootAndroid`：
   - `getCredits()`：读取 `pendingCredits`

@@ -49,12 +49,10 @@ import java.util.Locale;
 public class DouyinActivity extends Activity {
 
     private static final String START_URL = "https://www.douyin.com/?recommend=1&from_nav=1";
-    private static final String MOBILE_URL = "https://www.douyin.com/?recommend=1&from_nav=1";
-    private static final String PC_URL = START_URL;
 
     /**
      * 桌面版 UA。抖音 PC 站的网页播放器是最完整的一版（Firefox 能看，多半也是因为它拿到的接近桌面页）。
-     * 先默认桌面版，菜单里可以一键切回手机版。
+     * 默认手机 UA：加载 www（m.douyin.com 实测 404）；菜单里可以切到桌面 UA。
      */
     private static final String DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -85,7 +83,7 @@ public class DouyinActivity extends Activity {
     private String lockScript;
     private volatile String currentUrl = START_URL;
     private final StringBuilder logBuf = new StringBuilder();
-    private boolean desktopMode = true;
+    private boolean desktopMode = false;
     private volatile String mediaReport = "-";
     private boolean mediaWarned = false;
     private int lastScrollY = 0;
@@ -427,7 +425,7 @@ public class DouyinActivity extends Activity {
         String raw = urlInput.getText().toString().trim();
         hideKeyboard();
         if (raw.isEmpty()) {
-            webView.loadUrl(MOBILE_URL);
+            webView.loadUrl(START_URL);
             return;
         }
         String lower = raw.toLowerCase(Locale.ROOT);
@@ -472,7 +470,7 @@ public class DouyinActivity extends Activity {
                             toggleDesktopMode();
                             break;
                         case 1:
-                            webView.loadUrl(MOBILE_URL);
+                            webView.loadUrl(START_URL);
                             break;
                         case 2:
                             webView.reload();

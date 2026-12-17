@@ -17,7 +17,7 @@ const SYMBOLS = {
 const ALL_SYMBOLS = ["gold", "diamond", "point"];
 
 let state = null;
-let activeTab = "today";
+let activeTab = "goals";
 let persistChain = Promise.resolve();
 let lastPersistAt = 0;
 let syncing = false;
@@ -1106,6 +1106,10 @@ function bindEvents() {
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (btn.dataset.tab === "douyin") {
+        document.getElementById("openDouyinBtn").click();
+        return;
+      }
       activeTab = btn.dataset.tab;
       document.querySelectorAll(".tab-btn").forEach((b) =>
         b.classList.toggle("active", b === btn));
