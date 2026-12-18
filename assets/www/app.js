@@ -17,7 +17,7 @@ const SYMBOLS = {
 const ALL_SYMBOLS = ["gold", "diamond", "point"];
 
 let state = null;
-let activeTab = "goals";
+let activeTab = "home";
 let persistChain = Promise.resolve();
 let lastPersistAt = 0;
 let syncing = false;
@@ -107,6 +107,7 @@ function normalizeState(raw) {
         title: String(g.title || ""),
         parentId: g.parentId || null,
         done: !!g.done,
+        status: isSub ? null : (g.status === "paused" ? "paused" : "active"),
         createdAt: Number(g.createdAt) || Date.now(),
         doneAt: g.doneAt || null,
         reward: {
@@ -115,6 +116,15 @@ function normalizeState(raw) {
         },
       };
     }) : [];
+
+  // 同一时间只有一个进行中的根目标；旧数据按「最新的未完成目标」选一个
+  (function normalizeGoalStatus() {
+    const roots = s.goals.filter((g) => !g.parentId && !g.done);
+    roots.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const marked = roots.find((g) => g.status === "active");
+    const activeRoot = marked || roots[0] || null;
+    roots.forEach((g) => { g.status = g === activeRoot ? "active" : "paused"; });
+  })();
 
   const inv = raw.inventory && typeof raw.inventory === "object" ? raw.inventory : {};
   s.inventory = {
@@ -390,7 +400,8 @@ function completeGoal(id) {
     openSlot(entry);
   } else {
     const left = Math.max(1, limit - state.slot.pity);
-    showToast(`「${g.title}」完成 · 金币+${fmt(reward.gold)} 钻石+${fmt(reward.diamond)} · 未触发老虎机（再 ${left} 次内必出）`);
+    const moved = g.parentId ? "" : " · 已移入「已完成」";
+    showToast(`「${g.title}」完成 · 金币+${fmt(reward.gold)} 钻石+${fmt(reward.diamond)}${moved} · 未触发老虎机（再 ${left} 次内必出）`);
   }
 }
 
@@ -953,43 +964,115 @@ function renderHistory() {
   }).join("");
 }
 
+function goalSortKey(g, doneMode) {
+  if (doneMode) {
+    const v = g.doneAt || g.createdAt;
+    return v ? v : -Infinity;
+  }
+  return g.createdAt ? g.createdAt : -Infinity;
+}
+
+function sortGoals(list, doneMode) {
+  return list.slice().sort((a, b) => {
+    const ka = goalSortKey(a, doneMode);
+    const kb = goalSortKey(b, doneMode);
+    if (ka === kb) return 0;
+    return kb - ka;
+  });
+}
+
+function renderGoalCard(g, subs) {
+  const doneSubs = subs.filter((s) => s.done).length;
+  const reward = g.reward || CFG.topReward;
+  const blocked = !g.done && subs.some((s) => !s.done);
+  const isActive = !g.done && g.status === "active";
+  const isPaused = !g.done && !isActive;
+
+  // 子目标：未完成在上、已完成在下，各自新的在前
+  const orderedSubs = subs.slice().sort((a, b) => {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    return goalSortKey(b, false) - goalSortKey(a, false);
+  });
+
+  const subsHtml = orderedSubs.length ? `<div class="sub-list">${orderedSubs.map((s) => {
+    const sr = s.reward || CFG.subtaskReward;
+    return `<div class="sub-row ${s.done ? "done" : ""}">
+      <button class="check ${s.done ? "done" : ""}" data-complete="${s.id}" ${s.done ? "disabled" : ""}>${s.done ? "✓" : ""}</button>
+      <div class="sub-title">${escapeHtml(s.title)}</div>
+      <div class="sub-reward">金${fmt(sr.gold)} 钻${fmt(sr.diamond)}</div>
+      <button class="icon-btn danger" data-del="${s.id}">×</button>
+    </div>`;
+  }).join("")}</div>` : "";
+
+  const statusBtn = g.done ? "" :
+    `<button class="status-btn ${isActive ? "pause" : "start"}" data-toggle-status="${g.id}">${isActive ? "暂停" : "开始"}</button>`;
+  const statusTag = g.done ? "" :
+    `<span class="goal-status ${isActive ? "active" : "paused"}">${isActive ? "● 进行中" : "⏸ 已暂停"}</span>`;
+
+  return `<div class="goal-card ${g.done ? "done" : ""} ${isPaused ? "paused" : ""}">
+    <div class="goal-head">
+      <button class="check ${g.done ? "done" : ""}" data-complete="${g.id}" ${g.done ? "disabled" : ""}>${g.done ? "✓" : ""}</button>
+      <div class="goal-main">
+        <div class="goal-title">${escapeHtml(g.title)}</div>
+        <div class="goal-meta">${statusTag}奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}${subs.length ? " · 子目标 " + doneSubs + "/" + subs.length : ""}</div>
+      </div>
+      ${statusBtn}
+      <button class="icon-btn" data-add-sub="${g.id}" ${g.done ? "disabled" : ""}>＋子</button>
+      <button class="icon-btn danger" data-del="${g.id}">×</button>
+    </div>
+    ${subsHtml}
+    ${blocked ? '<div class="goal-note">先完成所有子目标，才能完成这个目标</div>' : ""}
+  </div>`;
+}
+
 function renderGoals() {
   const list = document.getElementById("goalList");
+  const doneList = document.getElementById("doneList");
+  const pausedList = document.getElementById("pausedList");
   const tops = state.goals.filter((g) => !g.parentId);
-  if (!tops.length) {
-    list.innerHTML = '<div class="empty">还没有目标，先添加一个吧</div>';
-    return;
+  const active = sortGoals(tops.filter((g) => !g.done && g.status === "active"), false);
+  const paused = sortGoals(tops.filter((g) => !g.done && g.status !== "active"), false);
+  const done = sortGoals(tops.filter((g) => g.done), true);
+  const subsOf = (g) => state.goals.filter((s) => s.parentId === g.id);
+
+  if (list) {
+    const homeItems = active.concat(paused);
+    list.innerHTML = homeItems.length
+      ? homeItems.map((g) => renderGoalCard(g, subsOf(g))).join("")
+      : '<div class="empty">没有进行中的目标，添加一个吧</div>';
   }
-  list.innerHTML = tops.map((g) => {
-    const subs = state.goals.filter((s) => s.parentId === g.id);
-    const doneSubs = subs.filter((s) => s.done).length;
-    const reward = g.reward || CFG.topReward;
-    const blocked = !g.done && subs.some((s) => !s.done);
 
-    const subsHtml = subs.length ? `<div class="sub-list">${subs.map((s) => {
-      const sr = s.reward || CFG.subtaskReward;
-      return `<div class="sub-row ${s.done ? "done" : ""}">
-        <button class="check ${s.done ? "done" : ""}" data-complete="${s.id}" ${s.done ? "disabled" : ""}>${s.done ? "✓" : ""}</button>
-        <div class="sub-title">${escapeHtml(s.title)}</div>
-        <div class="sub-reward">金${fmt(sr.gold)} 钻${fmt(sr.diamond)}</div>
-        <button class="icon-btn danger" data-del="${s.id}">×</button>
-      </div>`;
-    }).join("")}</div>` : "";
+  if (doneList) {
+    doneList.innerHTML = done.length
+      ? done.map((g) => renderGoalCard(g, subsOf(g))).join("")
+      : '<div class="empty">还没有已完成的目标</div>';
+  }
+  if (pausedList) {
+    pausedList.innerHTML = paused.length
+      ? paused.map((g) => renderGoalCard(g, subsOf(g))).join("")
+      : '<div class="empty">没有已暂停的目标</div>';
+  }
+  const dc = document.getElementById("doneCount");
+  const pc = document.getElementById("pausedCount");
+  if (dc) dc.textContent = done.length;
+  if (pc) pc.textContent = paused.length;
+}
 
-    return `<div class="goal-card ${g.done ? "done" : ""}">
-      <div class="goal-head">
-        <button class="check ${g.done ? "done" : ""}" data-complete="${g.id}" ${g.done ? "disabled" : ""}>${g.done ? "✓" : ""}</button>
-        <div class="goal-main">
-          <div class="goal-title">${escapeHtml(g.title)}</div>
-          <div class="goal-meta">奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}${subs.length ? " · 子目标 " + doneSubs + "/" + subs.length : ""}</div>
-        </div>
-        <button class="icon-btn" data-add-sub="${g.id}" ${g.done ? "disabled" : ""}>＋子</button>
-        <button class="icon-btn danger" data-del="${g.id}">×</button>
-      </div>
-      ${subsHtml}
-      ${blocked ? '<div class="goal-note">先完成所有子目标，才能完成这个目标</div>' : ""}
-    </div>`;
-  }).join("");
+function toggleGoalStatus(id) {
+  const g = state.goals.find((x) => x.id === id);
+  if (!g || g.done || g.parentId) return;
+  if (g.status === "active") {
+    g.status = "paused";
+    showToast(`「${g.title}」已暂停`);
+  } else {
+    state.goals.forEach((x) => {
+      if (!x.parentId && !x.done && x.id !== id && x.status === "active") x.status = "paused";
+    });
+    g.status = "active";
+    showToast(`「${g.title}」开始进行`);
+  }
+  persist();
+  renderAll();
 }
 
 function updatePityHint() {
@@ -1032,11 +1115,14 @@ function addGoal() {
     showToast("请输入目标名称");
     return;
   }
+  const hasActive = state.goals.some(
+    (g) => !g.parentId && !g.done && g.status === "active");
   state.goals.push({
     id: uid("g"),
     title,
     parentId: null,
     done: false,
+    status: hasActive ? "paused" : "active",
     createdAt: Date.now(),
     doneAt: null,
     reward: Object.assign({}, CFG.topReward),
@@ -1045,25 +1131,32 @@ function addGoal() {
   input.blur();
   persist();
   renderAll();
-  showToast("已添加目标");
+  showToast(hasActive ? "已添加目标（已暂停，点「开始」运行）" : "已添加目标");
 }
 
 function addSubtask(parentId) {
   const parent = state.goals.find((g) => g.id === parentId);
   if (!parent) return;
-  const title = (prompt("子目标名称") || "").trim();
-  if (!title) return;
-  state.goals.push({
-    id: uid("s"),
-    title,
-    parentId,
-    done: false,
-    createdAt: Date.now(),
-    doneAt: null,
-    reward: Object.assign({}, CFG.subtaskReward),
+  const raw = prompt("子目标名称（多个用逗号分隔）") || "";
+  const titles = raw.replace(/，/g, ",").split(",").map((t) => t.trim()).filter(Boolean);
+  if (!titles.length) return;
+  const now = Date.now();
+  // 第一批标题在前（createdAt 最大），所以输入的「子项1, 子项2」显示顺序不变
+  titles.forEach((title, i) => {
+    state.goals.push({
+      id: uid("s"),
+      title,
+      parentId,
+      done: false,
+      status: null,
+      createdAt: now + (titles.length - i),
+      doneAt: null,
+      reward: Object.assign({}, CFG.subtaskReward),
+    });
   });
   persist();
   renderAll();
+  if (titles.length > 1) showToast(`已添加 ${titles.length} 个子目标`);
 }
 
 function deleteGoal(id) {
@@ -1096,12 +1189,29 @@ function bindEvents() {
     window.AimLootAndroid.openBrowser();
   });
 
-  document.getElementById("goalList").addEventListener("click", (e) => {
+  const onGoalListClick = (e) => {
     const btn = e.target.closest("button");
     if (!btn) return;
     if (btn.dataset.complete && !btn.disabled) completeGoal(btn.dataset.complete);
     else if (btn.dataset.addSub && !btn.disabled) addSubtask(btn.dataset.addSub);
+    else if (btn.dataset.toggleStatus && !btn.disabled) toggleGoalStatus(btn.dataset.toggleStatus);
     else if (btn.dataset.del) deleteGoal(btn.dataset.del);
+  };
+  document.getElementById("goalList").addEventListener("click", onGoalListClick);
+  ["doneList", "pausedList"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", onGoalListClick);
+  });
+
+  // 目标管理页的子标签：已完成 / 已暂停
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.goalsSub;
+      document.querySelectorAll(".seg-btn").forEach((b) =>
+        b.classList.toggle("active", b === btn));
+      document.querySelectorAll(".seg-pane").forEach((pane) =>
+        pane.classList.toggle("active", pane.id === key + "Pane"));
+    });
   });
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {

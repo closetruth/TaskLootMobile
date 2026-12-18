@@ -18,8 +18,8 @@
   </header>
 
   <main>
-    <!-- 目标管理：顶部奖励条 + 目标 + 最近开奖 -->
-    <section id="tab-goals" class="tab active">
+    <!-- 首页：奖励条 + 进行中目标 + 最近开奖 -->
+    <section id="tab-home" class="tab active">
       <div class="reward-strip">
         <div class="rs-main">
           <span class="rs-label">可用滑动额度</span>
@@ -42,6 +42,20 @@
 
       <div class="section-title">最近开奖</div>
       <div id="historyList" class="history-list"></div>
+    </section>
+
+    <!-- 目标管理：已完成 / 已暂停 -->
+    <section id="tab-goals" class="tab">
+      <div class="seg-tabs">
+        <button class="seg-btn active" data-goals-sub="done">已完成 (<span id="doneCount">0</span>)</button>
+        <button class="seg-btn" data-goals-sub="paused">已暂停 (<span id="pausedCount">0</span>)</button>
+      </div>
+      <div id="donePane" class="seg-pane active">
+        <div id="doneList"></div>
+      </div>
+      <div id="pausedPane" class="seg-pane">
+        <div id="pausedList"></div>
+      </div>
     </section>
 
     <!-- 抖音 -->
@@ -108,7 +122,8 @@
   </main>
 
   <nav class="tabbar">
-    <button class="tab-btn active" data-tab="goals"><span>目标管理</span></button>
+    <button class="tab-btn active" data-tab="home"><span>首页</span></button>
+    <button class="tab-btn" data-tab="goals"><span>目标管理</span></button>
     <button class="tab-btn" data-tab="douyin"><span>抖音</span></button>
     <button class="tab-btn" data-tab="settings"><span>设置</span></button>
   </nav>
