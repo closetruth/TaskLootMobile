@@ -33,28 +33,37 @@
         <div class="rs-pity" id="pityLine"></div>
       </div>
 
-      <div class="add-row">
-        <input id="newGoalInput" type="text" placeholder="添加一个任务..." maxlength="60" autocomplete="off">
-        <button id="addGoalBtn" class="btn primary">添加</button>
-      </div>
       <div class="hint goals-hint">子任务需全部完成才能完成父任务；完成任意任务/子任务都会触发老虎机判定，转出「点」才会加滑动额度。</div>
-      <div id="goalList"></div>
+      <div class="section-title">当前任务</div>
+      <div id="homeGoalList" class="goal-list"></div>
 
       <div class="section-title">最近开奖</div>
       <div id="historyList" class="history-list"></div>
     </section>
 
-    <!-- 任务管理：已完成 / 已暂停 -->
+    <!-- 任务管理：新建任务 + 进行中 / 已暂停 / 已完成 -->
     <section id="tab-goals" class="tab">
-      <div class="seg-tabs">
-        <button class="seg-btn active" data-goals-sub="done">已完成 (<span id="doneCount">0</span>)</button>
-        <button class="seg-btn" data-goals-sub="paused">已暂停 (<span id="pausedCount">0</span>)</button>
+      <div class="create-box">
+        <div class="card-title">新建任务</div>
+        <input id="newGoalInput" type="text" placeholder="任务标题，例如：写完文档第 3 章" maxlength="60" autocomplete="off">
+        <textarea id="newGoalNote" placeholder="备注（可选）" rows="2" maxlength="200"></textarea>
+        <div class="create-actions">
+          <button id="addGoalBtn" class="btn primary">创建任务</button>
+        </div>
       </div>
-      <div id="donePane" class="seg-pane active">
-        <div id="doneList"></div>
+      <div class="seg-tabs">
+        <button class="seg-btn active" data-goals-sub="active">进行中 (<span id="activeCount">0</span>)</button>
+        <button class="seg-btn" data-goals-sub="paused">已暂停 (<span id="pausedCount">0</span>)</button>
+        <button class="seg-btn" data-goals-sub="done">已完成 (<span id="doneCount">0</span>)</button>
+      </div>
+      <div id="activePane" class="seg-pane active">
+        <div id="activeList" class="goal-list"></div>
       </div>
       <div id="pausedPane" class="seg-pane">
-        <div id="pausedList"></div>
+        <div id="pausedList" class="goal-list"></div>
+      </div>
+      <div id="donePane" class="seg-pane">
+        <div id="doneList" class="goal-list"></div>
       </div>
     </section>
 
@@ -83,10 +92,10 @@
         <div class="hint" id="pityHint"></div>
         <label class="setting-row">
           <span>子任务最少运行</span>
-          <input id="setMinMin" type="number" min="0" max="240" step="1">
-          <b>分钟（0=不限）</b>
+          <input id="setMinMin" type="number" min="1" max="999" step="1">
+          <b>分钟（1–999）</b>
         </label>
-        <div class="hint">新建的子任务需运行满这么久才能勾选完成；仅 App 在前台且该任务为进行中时计时，点叶子标题可切换聚焦项。</div>
+        <div class="hint">新建子任务默认需运行满这么久才能完成；可在任务卡片的「添加子任务」栏按子项单独调整。仅 App 在前台且该任务为进行中时计时，点「开始运行」可切换聚焦项。</div>
         <label class="setting-row check-row">
           <span>老虎机音效</span>
           <input id="setSound" type="checkbox">

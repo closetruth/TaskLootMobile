@@ -103,6 +103,7 @@ main { padding: 6px 16px 16px; }
   background: var(--panel-2); color: #b8c0d4; border: 1px solid var(--line); font-size: 12px;
 }
 .icon-btn.danger { color: #ff7b90; }
+.icon-btn:disabled { opacity: .35; }
 .goal-note { font-size: 11px; color: #c89a54; margin: 9px 0 0 39px; }
 .sub-list { margin: 10px 0 0 39px; display: flex; flex-direction: column; gap: 7px; }
 .sub-row { display: flex; align-items: center; gap: 8px; background: #12151d; border-radius: 11px; padding: 7px 8px; }
@@ -248,3 +249,102 @@ main { padding: 6px 16px 16px; }
 .fold-btn.small { width: 20px; height: 20px; font-size: 13px; margin-left: -2px; }
 .sub-title[data-focus] { cursor: pointer; }
 .sub-list .sub-row { padding: 6px 7px; gap: 6px; }
+
+/* ---------- 桌面版风格任务树 ---------- */
+.goal-list { display: flex; flex-direction: column; gap: 10px; }
+.create-box {
+  background: #1a1b24; border: 1px solid var(--line); border-radius: 14px;
+  padding: 12px; margin: 4px 0 12px;
+}
+.create-box .card-title { margin-bottom: 8px; color: #8b93a8; font-size: 12px; }
+.create-box input, .create-box textarea {
+  width: 100%; background: #12151d; border: 1px solid #3a3d4a; color: #d8dce8;
+  border-radius: 10px; padding: 9px 10px; font-size: 13px; outline: none; resize: vertical;
+}
+.create-box textarea { margin-top: 7px; min-height: 48px; }
+.create-box input:focus, .create-box textarea:focus { border-color: #4a6ad0; }
+.create-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.create-actions .btn { padding: 8px 14px; font-size: 12px; border-radius: 10px; }
+
+.goal-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
+.goal-card.paused { opacity: .78; }
+.goal-card.done { opacity: .6; }
+.goal-note-text { font-size: 11px; color: var(--muted); line-height: 1.5; margin: 0 4px 7px; white-space: pre-wrap; word-break: break-word; }
+.goal-tree { display: flex; flex-direction: column; gap: 1px; }
+.tree-row {
+  display: flex; align-items: center; gap: 5px; min-height: 38px; padding: 4px 6px;
+  border: 2px solid transparent; border-radius: 7px; cursor: pointer;
+  background: transparent; user-select: none;
+}
+.tree-row.selected { border-color: #7eb4ff; }
+.tree-row.focused, .tree-row.focus-path { background: rgba(126, 180, 255, .07); }
+.tree-row.root { min-height: 40px; }
+.tree-row.root.running .tree-title { font-weight: 800; color: #fff; }
+.tree-row.root.paused .tree-title { color: #f0f2f8; }
+.tree-fold {
+  border: none; background: transparent; color: #b8c0d4; cursor: pointer;
+  width: 28px; height: 28px; padding: 0; flex: 0 0 auto;
+  font-size: 13px; line-height: 1; transition: transform .15s ease;
+}
+.tree-fold.collapsed { transform: rotate(-90deg); }
+.tree-fold-spacer { width: 28px; flex: 0 0 auto; }
+.tree-marker { flex: 0 0 auto; width: 14px; text-align: center; font-size: 12px; font-weight: 700; color: #c0c8dc; }
+.tree-marker.marker-current { color: #9ec5ff; }
+.tree-marker.marker-done { color: #c0c8dc; }
+.tree-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: #f2f4f8; overflow-wrap: anywhere; }
+.tree-row.group .tree-title { font-weight: 650; }
+.tree-row.done .tree-title { color: #c6cddd; }
+.tree-count { flex: 0 0 auto; font-size: 11px; color: var(--muted); font-weight: 500; }
+.tree-stat { flex: 0 0 auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tree-row.locked .tree-stat { color: #c89a54; }
+.tree-children { margin-left: 16px; padding-left: 2px; border-left: 1px solid rgba(255,255,255,.05); display: flex; flex-direction: column; gap: 1px; }
+.tree-children.root-children { margin-left: 12px; border-left: none; padding-left: 0; }
+.tree-empty { font-size: 11px; color: #626a7e; padding: 4px 6px 4px 34px; }
+
+.sub-add-bar { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.sub-add-label { font-size: 11px; color: #9aa0b4; margin: 0 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-add-row { display: flex; align-items: center; gap: 5px; }
+.sub-add-input {
+  flex: 1; min-width: 0; background: #12151d; border: 1px solid #3a3d4a; color: #d8dce8;
+  border-radius: 8px; padding: 8px 9px; font-size: 13px; outline: none;
+}
+.sub-add-input:focus { border-color: #4a6ad0; }
+.sub-add-min {
+  width: 54px; background: #12151d; border: 1px solid #3a3d4a; color: #d8dce8;
+  border-radius: 8px; padding: 8px 4px; font-size: 12px; text-align: center; outline: none;
+}
+.sub-add-min:focus { border-color: #4a6ad0; }
+.sub-add-unit { font-size: 10px; color: var(--muted); flex: 0 0 auto; }
+.sub-add-btn {
+  flex: 0 0 auto; border: 1px solid #404558; background: #252833; color: #b8c8e8;
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.sub-add-btn:active { transform: scale(.97); }
+
+.goal-detail {
+  margin-top: 8px; background: rgba(0, 0, 0, .2); border: 1px solid #3a3f52;
+  border-radius: 10px; padding: 9px 10px;
+}
+.detail-title { font-size: 13px; font-weight: 700; color: #fff; word-break: break-word; }
+.detail-stats { margin-top: 4px; }
+.detail-stat-line { font-size: 11px; color: #c6cddd; line-height: 1.65; font-variant-numeric: tabular-nums; }
+.detail-tag { color: #8b93a8; font-weight: 600; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.detail-btn {
+  border: 1px solid var(--line); background: #252833; color: #cfd6e6;
+  border-radius: 8px; min-height: 32px; padding: 0 11px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.detail-btn:active { transform: scale(.97); }
+.detail-btn.primary { background: rgba(126,180,255,.16); border-color: rgba(126,180,255,.5); color: #a8c8ff; }
+.detail-btn.start { color: #9ec5ff; }
+.detail-btn.pause { color: #ffcf7a; }
+.detail-btn.danger { color: #ff7b90; }
+.detail-btn.ghost { color: #b8c0d4; }
+
+.goal-footer { display: flex; gap: 8px; margin-top: 10px; }
+.goal-footer .btn {
+  flex: 1; width: auto; margin: 0; padding: 9px 10px; font-size: 12px; border-radius: 10px;
+  display: inline-block;
+}
+.goal-footer .btn.ghost { width: auto; margin: 0; }
+.goal-footer .btn.danger { width: auto; margin: 0; display: inline-block; }
