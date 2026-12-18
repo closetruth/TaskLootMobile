@@ -2,7 +2,7 @@
 
 /* TaskLoot Mobile 前端逻辑
  * 关键规则：
- *  - 完成目标/子目标：基础奖励入账；按概率触发老虎机（50% + 4 次内保底）
+ *  - 完成任务/子任务：基础奖励入账；按概率触发老虎机（50% + 4 次内保底）
  *  - 老虎机三符号：金 / 钻 / 点；只有「点」给 Via 网页锁加滑动额度
  *  - 所有随机结果先结算并写盘，再播放动画，关闭动画不丢奖励
  */
@@ -22,8 +22,8 @@ let persistChain = Promise.resolve();
 let lastPersistAt = 0;
 let syncing = false;
 let toastTimer = null;
-const collapsedGoals = new Set(); // 折叠的根目标（仅内存，默认展开）
-const expandedContainers = new Set(); // 展开的分组子目标（仅内存，默认收起，聚焦路径自动展开）
+const collapsedGoals = new Set(); // 折叠的根任务（仅内存，默认展开）
+const expandedContainers = new Set(); // 展开的分组子任务（仅内存，默认收起，聚焦路径自动展开）
 let lastFocusLeafId = null;
 let lastTickAt = Date.now();
 let lastTimerPersistAt = 0;
@@ -134,7 +134,7 @@ function normalizeState(raw) {
       };
     }) : [];
 
-  // 孤儿节点（父节点已不存在）当作根目标
+  // 孤儿节点（父节点已不存在）当作根任务
   (function fixOrphans() {
     const ids = new Set(s.goals.map((g) => g.id));
     s.goals.forEach((g) => {
@@ -146,7 +146,7 @@ function normalizeState(raw) {
     });
   })();
 
-  // 同一时间只有一个进行中的根目标；旧数据按「最新的未完成目标」选一个
+  // 同一时间只有一个进行中的根任务；旧数据按「最新的未完成任务」选一个
   (function normalizeGoalStatus() {
     const roots = s.goals.filter((g) => !g.parentId && !g.done);
     roots.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -259,7 +259,7 @@ async function syncPending() {
   }
 }
 
-// ---------- 目标完成与老虎机结算 ----------
+// ---------- 任务完成与老虎机结算 ----------
 
 function effBase(v) {
   return Number(v) > 0 ? Number(v) : CFG.fallbackBase;
@@ -400,11 +400,11 @@ function completeGoal(id) {
   if (isGroup) {
     const leaves = leavesOf(g);
     if (leaves.some((l) => !l.done)) {
-      showToast("请先完成所有子目标");
+      showToast("请先完成所有子任务");
       return;
     }
   } else {
-    // 叶子子目标：需达到最短运行时长（根目标不设门槛）
+    // 叶子子任务：需达到最短运行时长（根任务不设门槛）
     const target = Number(g.targetSec) || 0;
     const doneSec = Number(g.activeSec) || 0;
     if (target > 0 && doneSec < target) {
@@ -993,7 +993,7 @@ function renderHistory() {
   const el = document.getElementById("historyList");
   const list = state.slot.history || [];
   if (!list.length) {
-    el.innerHTML = '<div class="empty">还没有开奖记录，去完成一个目标吧</div>';
+    el.innerHTML = '<div class="empty">还没有开奖记录，去完成一个任务吧</div>';
     return;
   }
   el.innerHTML = list.slice(0, 20).map((entry) => {
@@ -1007,7 +1007,7 @@ function renderHistory() {
     return `<div class="history-item">
       <div class="history-sym">${syms}</div>
       <div class="history-main">
-        <div class="history-title">${escapeHtml(entry.goalTitle || "目标")}${entry.forced ? " · 保底" : ""}</div>
+        <div class="history-title">${escapeHtml(entry.goalTitle || "任务")}${entry.forced ? " · 保底" : ""}</div>
         <div class="history-desc">${escapeHtml(describeEntry(entry))}</div>
       </div>
       <div class="history-time">${hh}:${mm}</div>
@@ -1032,7 +1032,7 @@ function sortGoals(list, doneMode) {
   });
 }
 
-// ---------- 目标树辅助 ----------
+// ---------- 任务树辅助 ----------
 
 function findGoal(id) {
   return state.goals.find((x) => x.id === id) || null;
@@ -1145,7 +1145,7 @@ function nodeTimeText(n) {
   return "运行 " + fmtDur(n.activeSec) + (target > 0 ? "/" + fmtDur(target) : "");
 }
 
-// 递归渲染子目标树
+// 递归渲染子任务树
 function renderSubRows(g, depth, ctx) {
   const kids = sortKids(childrenOf(g.id));
   if (!kids.length) return "";
@@ -1207,7 +1207,7 @@ function renderGoalCard(g, ctx) {
       <button class="check ${g.done ? "done" : ""}" data-complete="${g.id}" ${g.done ? "disabled" : ""}>${g.done ? "✓" : ""}</button>
       <div class="goal-main">
         <div class="goal-title">${escapeHtml(g.title)}</div>
-        <div class="goal-meta">${statusTag}奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}${leaves.length ? " · 子目标 " + doneLeaves + "/" + leaves.length : ""}</div>
+        <div class="goal-meta">${statusTag}奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}${leaves.length ? " · 子任务 " + doneLeaves + "/" + leaves.length : ""}</div>
       </div>
       ${statusBtn}
       <button class="icon-btn" data-decompose="${g.id}" ${g.done ? "disabled" : ""}>分解</button>
@@ -1215,7 +1215,7 @@ function renderGoalCard(g, ctx) {
       <button class="icon-btn danger" data-del="${g.id}">×</button>
     </div>
     ${collapsed ? "" : subsHtml}
-    ${collapsed || !blocked ? "" : '<div class="goal-note">先完成所有子目标，才能完成这个目标</div>'}
+    ${collapsed || !blocked ? "" : '<div class="goal-note">先完成所有子任务，才能完成这个任务</div>'}
   </div>`;
 }
 
@@ -1244,18 +1244,18 @@ function renderGoals() {
     const homeItems = active.concat(paused);
     list.innerHTML = homeItems.length
       ? homeItems.map((g) => renderGoalCard(g, ctx)).join("")
-      : '<div class="empty">没有进行中的目标，添加一个吧</div>';
+      : '<div class="empty">没有进行中的任务，添加一个吧</div>';
   }
 
   if (doneList) {
     doneList.innerHTML = done.length
       ? done.map((g) => renderGoalCard(g, ctx)).join("")
-      : '<div class="empty">还没有已完成的目标</div>';
+      : '<div class="empty">还没有已完成的任务</div>';
   }
   if (pausedList) {
     pausedList.innerHTML = paused.length
       ? paused.map((g) => renderGoalCard(g, ctx)).join("")
-      : '<div class="empty">没有已暂停的目标</div>';
+      : '<div class="empty">没有已暂停的任务</div>';
   }
   const dc = document.getElementById("doneCount");
   const pc = document.getElementById("pausedCount");
@@ -1295,7 +1295,7 @@ function updateTimerDom() {
   });
 }
 
-// 前台计时：只给「当前进行中目标」的聚焦叶子累计运行时间
+// 前台计时：只给「当前进行中任务」的聚焦叶子累计运行时间
 function tickActiveTimer() {
   const now = Date.now();
   const dt = Math.min(3, Math.max(0, (now - lastTickAt) / 1000));
@@ -1349,13 +1349,13 @@ function renderAll() {
   updatePityHint();
 }
 
-// ---------- 目标操作 ----------
+// ---------- 任务操作 ----------
 
 function addGoal() {
   const input = document.getElementById("newGoalInput");
   const title = input.value.trim();
   if (!title) {
-    showToast("请输入目标名称");
+    showToast("请输入任务名称");
     return;
   }
   const hasActive = state.goals.some(
@@ -1374,7 +1374,7 @@ function addGoal() {
   input.blur();
   persist();
   renderAll();
-  showToast(hasActive ? "已添加目标（已暂停，点「开始」运行）" : "已添加目标");
+  showToast(hasActive ? "已添加任务（已暂停，点「开始」运行）" : "已添加任务");
 }
 
 function decomposeGoal(id) {
@@ -1391,7 +1391,7 @@ function decomposeGoal(id) {
   const existing = new Set(childrenOf(id).map((s) => s.title.trim()));
   const titles = parsed.filter((t) => !existing.has(t));
   if (!titles.length) {
-    showToast("这些子目标已经存在");
+    showToast("这些子任务已经存在");
     return;
   }
   const now = Date.now();
@@ -1444,13 +1444,13 @@ function decomposeGoal(id) {
   lastFocusLeafId = null;
   persist();
   renderAll();
-  showToast(container ? `已添加 ${titles.length} 个子目标` : `已分解为 ${titles.length} 个子目标`);
+  showToast(container ? `已添加 ${titles.length} 个子任务` : `已分解为 ${titles.length} 个子任务`);
 }
 
 function deleteGoal(id) {
   const g = findGoal(id);
   if (!g) return;
-  const extra = isContainer(g) ? "（连同子目标）" : "";
+  const extra = isContainer(g) ? "（连同子任务）" : "";
   if (!confirm(`确定删除「${g.title}」${extra}吗？`)) return;
   const ids = new Set(subtreeNodes(g).map((n) => n.id));
   state.goals = state.goals.filter((x) => !ids.has(x.id));
@@ -1478,7 +1478,7 @@ function bindEvents() {
     }
     const credits = state.pendingCredits || 0;
     if (credits <= 0) {
-      if (!confirm("当前滑动额度为 0，打开后抖音会被锁定。\n\n仍要打开吗？（完成目标转老虎机可得额度）")) return;
+      if (!confirm("当前滑动额度为 0，打开后抖音会被锁定。\n\n仍要打开吗？（完成任务转老虎机可得额度）")) return;
     }
     window.TaskLootAndroid.openBrowser();
   });
@@ -1586,7 +1586,7 @@ function bindEvents() {
       setMinMin.value = v;
       state.settings.subtaskMinMinutes = v;
       persist();
-      showToast(v > 0 ? `新建子目标需运行满 ${v} 分钟才能完成` : "已取消子目标最短运行时长");
+      showToast(v > 0 ? `新建子任务需运行满 ${v} 分钟才能完成` : "已取消子任务最短运行时长");
     });
   }
 
@@ -1643,7 +1643,7 @@ function bindEvents() {
   });
 
   document.getElementById("resetAllBtn").addEventListener("click", () => {
-    if (!confirm("重置全部数据？目标、金币、钻石、额度、历史都会清空，无法恢复。")) return;
+    if (!confirm("重置全部数据？任务、金币、钻石、额度、历史都会清空，无法恢复。")) return;
     state = defaultState();
     ensureDaily();
     collapsedGoals.clear();

@@ -2,7 +2,7 @@
 // @name         TaskLoot 网页锁（Via 专版）
 // @namespace    https://taskloot.local/
 // @version      0.1.0
-// @description  在 Via 里锁定抖音网页：完成目标转老虎机，转出「点」才获得滑动额度；额度用完锁屏
+// @description  在 Via 里锁定抖音网页：完成任务转老虎机，转出「点」才获得滑动额度；额度用完锁屏
 // @match        *://www.douyin.com/*
 // @match        *://m.douyin.com/*
 // @grant        none
@@ -83,7 +83,7 @@
         '<div style="font-size:52px;margin-bottom:16px;">🔒</div>' +
         '<div style="font-size:22px;font-weight:700;margin-bottom:10px;">今日额度已用完</div>' +
         '<div class="dy-lock-msg" style="font-size:14px;color:rgba(255,255,255,.85);line-height:1.7;"></div>' +
-        '<div style="font-size:12px;color:rgba(255,255,255,.5);line-height:1.8;margin-top:14px;">打开 TaskLoot 完成目标 → 转老虎机<br>转出「点」才有滑动额度</div>' +
+        '<div style="font-size:12px;color:rgba(255,255,255,.5);line-height:1.8;margin-top:14px;">打开 TaskLoot 完成任务 → 转老虎机<br>转出「点」才有滑动额度</div>' +
         '</div>';
       overlay.style.cssText =
         "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;" +
@@ -96,7 +96,7 @@
     if (msg) {
       msg.textContent = credits > 0
         ? "剩余 " + credits + " 次滑动"
-        : "额度用完，去 TaskLoot 完成目标转老虎机，转出「点」再来滑";
+        : "额度用完，去 TaskLoot 完成任务转老虎机，转出「点」再来滑";
     }
     locked = true;
     enableBlocking();
@@ -279,7 +279,7 @@
       '<div style="color:#9aa2b6;line-height:1.8;">剩余滑动：<b style="color:#ff9f43;font-size:15px;">' + st.credits + '</b><br>' +
       '今日已领取：' + (st.grantedToday || 0) + ' 次<br>' +
       '桥接：' + (pollTimer ? '自动轮询中' : '已停止') + '</div>' +
-      '<div style="color:#6f778c;font-size:11px;line-height:1.6;margin-top:8px;">打开 TaskLoot 完成目标转老虎机，转出「点」自动加额度。</div>' +
+      '<div style="color:#6f778c;font-size:11px;line-height:1.6;margin-top:8px;">打开 TaskLoot 完成任务转老虎机，转出「点」自动加额度。</div>' +
       '<button id="taskloot-reset" type="button" style="width:100%;margin-top:10px;border:1px solid #3a4053;background:#222736;color:#ff8fa1;border-radius:9px;padding:8px;font-size:12px;">清零额度</button>';
     document.documentElement.appendChild(panel);
     const resetBtn = panel.querySelector("#taskloot-reset");

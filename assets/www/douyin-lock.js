@@ -75,9 +75,9 @@
         '<div style="padding:0 34px;">' +
         '<div style="font-size:52px;margin-bottom:16px;">🔒</div>' +
         '<div style="font-size:22px;font-weight:700;margin-bottom:10px;">今日额度已用完</div>' +
-        '<div style="font-size:14px;color:rgba(255,255,255,.85);line-height:1.7;">返回 TaskLoot 完成目标，转老虎机</div>' +
+        '<div style="font-size:14px;color:rgba(255,255,255,.85);line-height:1.7;">返回 TaskLoot 完成任务，转老虎机</div>' +
         '<div style="font-size:12px;color:rgba(255,255,255,.5);line-height:1.8;margin-top:8px;">转出「点」才有滑动额度</div>' +
-        '<button id="taskloot-lock-back" type="button" style="margin-top:20px;border:none;border-radius:22px;padding:12px 22px;font-size:14px;font-weight:700;background:#fe2c55;color:#fff;">返回 TaskLoot 完成目标</button>' +
+        '<button id="taskloot-lock-back" type="button" style="margin-top:20px;border:none;border-radius:22px;padding:12px 22px;font-size:14px;font-weight:700;background:#fe2c55;color:#fff;">返回 TaskLoot 完成任务</button>' +
         '</div>';
       overlay.style.cssText =
         "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;" +
@@ -290,7 +290,7 @@
       '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">TaskLoot 网页锁</div>' +
       '<div style="color:#9aa2b6;line-height:1.8;">剩余滑动：<b style="color:#ff9f43;font-size:15px;">' + credits + '</b><br>' +
       '滑动一次自动扣 1 次</div>' +
-      '<div style="color:#6f778c;font-size:11px;line-height:1.6;margin-top:8px;">返回 TaskLoot 完成目标，老虎机转出「点」才会加额度。</div>' +
+      '<div style="color:#6f778c;font-size:11px;line-height:1.6;margin-top:8px;">返回 TaskLoot 完成任务，老虎机转出「点」才会加额度。</div>' +
       '<button id="taskloot-back-btn" type="button" style="width:100%;margin-top:10px;border:1px solid #3a4053;background:#fe2c55;color:#fff;border-radius:9px;padding:9px;font-size:12px;font-weight:700;">返回 TaskLoot</button>';
     document.documentElement.appendChild(panel);
     const backBtn = panel.querySelector("#taskloot-back-btn");

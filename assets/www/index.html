@@ -12,13 +12,13 @@
   <header class="topbar">
     <div>
       <div class="brand">TaskLoot</div>
-      <div class="tagline">完成目标 · 老虎机 · 解锁一次滑动</div>
+      <div class="tagline">完成任务 · 老虎机 · 解锁一次滑动</div>
     </div>
     <div class="credit-pill">额度 <b id="topCredit">0</b></div>
   </header>
 
   <main>
-    <!-- 首页：奖励条 + 进行中目标 + 最近开奖 -->
+    <!-- 首页：奖励条 + 进行中任务 + 最近开奖 -->
     <section id="tab-home" class="tab active">
       <div class="reward-strip">
         <div class="rs-main">
@@ -34,10 +34,10 @@
       </div>
 
       <div class="add-row">
-        <input id="newGoalInput" type="text" placeholder="添加一个目标..." maxlength="60" autocomplete="off">
+        <input id="newGoalInput" type="text" placeholder="添加一个任务..." maxlength="60" autocomplete="off">
         <button id="addGoalBtn" class="btn primary">添加</button>
       </div>
-      <div class="hint goals-hint">子目标需全部完成才能完成父目标；完成任意目标/子目标都会触发老虎机判定，转出「点」才会加滑动额度。</div>
+      <div class="hint goals-hint">子任务需全部完成才能完成父任务；完成任意任务/子任务都会触发老虎机判定，转出「点」才会加滑动额度。</div>
       <div id="goalList"></div>
 
       <div class="section-title">最近开奖</div>
@@ -82,11 +82,11 @@
         </label>
         <div class="hint" id="pityHint"></div>
         <label class="setting-row">
-          <span>子目标最少运行</span>
+          <span>子任务最少运行</span>
           <input id="setMinMin" type="number" min="0" max="240" step="1">
           <b>分钟（0=不限）</b>
         </label>
-        <div class="hint">新建的子目标需运行满这么久才能勾选完成；仅 App 在前台且该目标为进行中时计时，点叶子标题可切换聚焦项。</div>
+        <div class="hint">新建的子任务需运行满这么久才能勾选完成；仅 App 在前台且该任务为进行中时计时，点叶子标题可切换聚焦项。</div>
         <label class="setting-row check-row">
           <span>老虎机音效</span>
           <input id="setSound" type="checkbox">

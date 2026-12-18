@@ -1,11 +1,11 @@
 // 可调概率与奖励配置
 window.TASKLOOT_CONFIG = {
-  // 完成一次目标/子目标后触发老虎机的概率；连续未触发达到 pityLimit 次时必触发
+  // 完成一次任务/子任务后触发老虎机的概率；连续未触发达到 pityLimit 次时必触发
   // 默认 50% 概率，4 次内保底（pityLimit = 4）
   defaultTriggerChance: 0.5,
   defaultPityLimit: 4,
 
-  // 完成目标时的基础奖励（金币/钻石）
+  // 完成任务时的基础奖励（金币/钻石）
   topReward: { gold: 1.0, diamond: 0.2 },
   subtaskReward: { gold: 0.5, diamond: 0.1 },
 
