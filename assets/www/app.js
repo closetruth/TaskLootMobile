@@ -552,18 +552,29 @@ const Sound = (() => {
   };
 })();
 
-// ---------- 转轮绘制 ----------
+// ---------- 转轮绘制（圆鼓透视，对齐桌面版） ----------
 
 const REEL_W = 88;
 const REEL_H = 132;
-const CELL_H = 44;
+const CELL_H = REEL_H / 3;
 const STRIP = CFG.physicalStrip;
 const STRIP_LEN = STRIP.length;
 
+const DRUM_SLOTS = 10;                       // 每圈 10 格（36°/格）
+const DRUM_STEP = (Math.PI * 2) / DRUM_SLOTS;
+const DRUM_RADIUS = CELL_H / 2 / Math.tan(Math.PI / DRUM_SLOTS);
+const DRUM_BG = "#f5f2e2";
+const DRUM_TEXT = "#09384e";
+const DRUM_LINE = "#333333";
+const DRUM_HOUSING = "#0d0e14";
+const DRUM_SHADOW_DEPTH = 0.45;              // 暗角高度占格高比例
+const DRUM_SHADOW_ALPHA = 110 / 255;
+const NUDGE_CELLS = CFG.nudgeCells;
+
 const SYM_DRAW = {
-  gold: { ch: "金", color: "#8a6400", glow: "#f5c842" },
+  gold: { ch: "金", color: "#a87a00", glow: "#f5c842" },
   diamond: { ch: "钻", color: "#0b6e96", glow: "#5ec8f2" },
-  point: { ch: "点", color: "#b3541e", glow: "#ff9f43" },
+  point: { ch: "点", color: "#c25a1a", glow: "#ff9f43" },
 };
 
 function setupCanvas(canvas) {
@@ -579,55 +590,78 @@ function setupCanvas(canvas) {
   return ctx;
 }
 
-function drawReelCanvas(canvas, offset, flashColor, flashStrength) {
+function drawReelCanvas(canvas, offset, flashColor, flashStrength, nudgeVal) {
   const ctx = setupCanvas(canvas);
   ctx.clearRect(0, 0, REEL_W, REEL_H);
-  ctx.fillStyle = "#f5f2e2";
+  ctx.fillStyle = DRUM_HOUSING;
   ctx.fillRect(0, 0, REEL_W, REEL_H);
 
   const base = Math.floor(offset);
   const frac = offset - base;
+  const phase = frac + (Number(nudgeVal) || 0) * NUDGE_CELLS;
+  const hasFlash = !!flashColor && flashStrength > 0;
+  const centerY = REEL_H / 2;
 
-  if (flashColor && flashStrength > 0) {
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, flashStrength) * 0.26;
-    ctx.fillStyle = flashColor;
-    ctx.fillRect(0, CELL_H, REEL_W, CELL_H);
-    ctx.restore();
-  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, REEL_W, REEL_H);
+  ctx.clip();
 
-  ctx.strokeStyle = "#333333";
-  ctx.lineWidth = 1;
-  for (let r = 1; r < 3; r++) {
-    const y = Math.round(r * CELL_H) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(REEL_W, y);
-    ctx.stroke();
+  const cells = [];
+  const span = DRUM_SLOTS / 2;
+  for (let row = -span; row <= span; row++) {
+    const cosA = Math.cos((row + phase) * DRUM_STEP);
+    if (cosA <= 0.02) continue;
+    cells.push({ row, cosA });
   }
+  cells.sort((x, y) => x.cosA - y.cosA); // 远的先画，正面压在最上层
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = '900 30px -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
-  for (let k = -1; k <= 2; k++) {
-    const idx = (((base + k) % STRIP_LEN) + STRIP_LEN) % STRIP_LEN;
-    const info = SYM_DRAW[STRIP[idx]];
-    const y = (k + 1 + frac) * CELL_H + CELL_H / 2;
-    ctx.fillStyle = info ? info.color : "#09384e";
-    ctx.fillText(info ? info.ch : "?", REEL_W / 2, y);
-  }
+  for (const { row, cosA } of cells) {
+    const idx = (((base - row) % STRIP_LEN) + STRIP_LEN) % STRIP_LEN;
+    const sym = STRIP[idx];
+    const info = SYM_DRAW[sym];
+    const ang = (row + phase) * DRUM_STEP;
+    const h = Math.max(1, CELL_H * cosA);
+    const top = centerY + DRUM_RADIUS * Math.sin(ang) - h / 2;
+    const isCenter = row === 0;
 
-  let g = ctx.createLinearGradient(0, 0, 0, CELL_H * 0.55);
-  g.addColorStop(0, "rgba(0,0,0,0.42)");
+    ctx.fillStyle = DRUM_BG;
+    ctx.fillRect(0, top, REEL_W, h);
+    if (isCenter && hasFlash) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, flashStrength) * 0.22;
+      ctx.fillStyle = flashColor;
+      ctx.fillRect(0, top, REEL_W, h);
+      ctx.restore();
+    }
+    ctx.fillStyle = DRUM_LINE;
+    ctx.fillRect(0, top, REEL_W, isCenter && hasFlash ? 2 : 1);
+
+    const size = (isCenter ? 26 : 15) * cosA;
+    if (size >= 5) {
+      ctx.fillStyle = info ? info.color : DRUM_TEXT;
+      ctx.font = '900 ' + Math.max(6, Math.round(size)) +
+        'px -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+      ctx.fillText(info ? info.ch : "?", REEL_W / 2, top + h / 2);
+    }
+  }
+  ctx.restore();
+
+  // 上下暗角（在鼓面之上，鼓面转入上下沿自然沉进阴影）
+  const depth = CELL_H * DRUM_SHADOW_DEPTH;
+  let g = ctx.createLinearGradient(0, 0, 0, depth);
+  g.addColorStop(0, "rgba(0,0,0," + DRUM_SHADOW_ALPHA + ")");
   g.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, REEL_W, CELL_H * 0.55);
+  ctx.fillRect(0, 0, REEL_W, depth);
 
-  g = ctx.createLinearGradient(0, REEL_H - CELL_H * 0.55, 0, REEL_H);
+  g = ctx.createLinearGradient(0, REEL_H - depth, 0, REEL_H);
   g.addColorStop(0, "rgba(0,0,0,0)");
-  g.addColorStop(1, "rgba(0,0,0,0.42)");
+  g.addColorStop(1, "rgba(0,0,0," + DRUM_SHADOW_ALPHA + ")");
   ctx.fillStyle = g;
-  ctx.fillRect(0, REEL_H - CELL_H * 0.55, REEL_W, CELL_H * 0.55);
+  ctx.fillRect(0, REEL_H - depth, REEL_W, depth);
 }
 
 // ---------- 老虎机动画（参考 AimLoot 原版） ----------
@@ -647,8 +681,8 @@ function findStopTarget(curOffset, minDist, finalSym, grazeSym) {
       const sym = STRIP[(((idx % STRIP_LEN) + STRIP_LEN) % STRIP_LEN)];
       if (sym !== finalSym) continue;
       if (needGraze) {
-        const prev = STRIP[((((idx - 1) % STRIP_LEN) + STRIP_LEN) % STRIP_LEN)];
-        if (prev !== grazeSym) continue;
+        const above = STRIP[((((idx + 1) % STRIP_LEN) + STRIP_LEN) % STRIP_LEN)];
+        if (above !== grazeSym) continue;
       }
       return idx;
     }
@@ -658,6 +692,27 @@ function findStopTarget(curOffset, minDist, finalSym, grazeSym) {
   if (t == null) t = scan(false);
   if (t == null) t = start + 1;
   return t;
+}
+
+// 近失回弹关键帧：停驻 → 快弹 → 到整格 → 越过静止位一点 → 收回（线性插值）
+function nudgeValueAt(u) {
+  const keys = [
+    [0, 0],
+    [CFG.nudgeHold, 0],
+    [0.40, -0.30],
+    [0.56, -1.00],
+    [0.70, -1.14],
+    [1, -1.00],
+  ];
+  for (let i = 1; i < keys.length; i++) {
+    if (u <= keys[i][0]) {
+      const u0 = keys[i - 1][0], v0 = keys[i - 1][1];
+      const u1 = keys[i][0], v1 = keys[i][1];
+      if (u1 <= u0) return v1;
+      return v0 + ((v1 - v0) * (u - u0)) / (u1 - u0);
+    }
+  }
+  return -1;
 }
 
 function stopAllReels(s, now) {
@@ -706,6 +761,7 @@ function finishReelStop(s, r, now) {
     r.phase = "nudging";
     r.nudgeStart = now;
     r.offset = r.parkTarget;
+    r.nudgeVal = 0;
   } else {
     r.phase = "stopped";
   }
@@ -734,8 +790,10 @@ function slotAllStopped(s, now) {
   }
   if (matchSym && SYM_DRAW[matchSym]) {
     for (let i = 0; i < 3; i++) {
-      s.reels[i].flashColor = SYM_DRAW[matchSym].glow;
-      s.reels[i].flashStrength = 0;
+      if (syms[i] === matchSym) {
+        s.reels[i].flashColor = SYM_DRAW[matchSym].glow;
+        s.reels[i].flashStrength = 0;
+      }
     }
     s.flashStart = now;
   }
@@ -800,8 +858,13 @@ function slotLoop(now) {
     const factor = u <= 0 ? 0 : u >= 1 ? 1 : (3 * u * u - 2 * u * u * u);
     const speed = CFG.spinCellsPerSec * factor;
     for (const r of s.reels) {
+      const prevCell = Math.floor(r.offset);
       r.offset += speed * dt;
       r.speed = speed;
+      // 起步低速时过格“哒…哒”声（与减速段同一阈值）
+      if (Math.floor(r.offset) !== prevCell && speed <= CFG.tickSoundCellsPerSec) {
+        Sound.playOne("reel_tick.wav", 0.5);
+      }
     }
     if (u >= 1) {
       s.phase = "ready";
@@ -834,17 +897,14 @@ function slotLoop(now) {
         }
       } else if (r.phase === "nudging") {
         const t = now - r.nudgeStart;
-        const holdMs = CFG.nudgeMs * CFG.nudgeHold;
-        if (t <= holdMs) {
-          r.offset = r.parkTarget;
-        } else {
-          const u = Math.min(1, (t - holdMs) / (CFG.nudgeMs - holdMs));
-          const ease = 1 - Math.pow(1 - u, 3);
-          r.offset = r.parkTarget - CFG.nudgeCells * ease;
-          if (u >= 1) {
-            r.offset = r.finalTarget;
-            r.phase = "stopped";
-          }
+        const u = clamp(t / CFG.nudgeMs, 0, 1);
+        const val = nudgeValueAt(u);
+        r.offset = r.parkTarget;
+        r.nudgeVal = val;
+        if (u >= 1) {
+          r.offset = r.finalTarget;
+          r.nudgeVal = 0;
+          r.phase = "stopped";
         }
         if (r.phase === "nudging") moving = true;
       }
@@ -854,14 +914,16 @@ function slotLoop(now) {
 
   if (s.flashStart) {
     const ft = now - s.flashStart;
+    const fu = clamp(ft / 150, 0, 1);
+    const fe = 1 - Math.pow(1 - fu, 3); // OutCubic
     for (const r of s.reels) {
-      if (r.flashColor) r.flashStrength = clamp(ft / 150, 0, 1);
+      if (r.flashColor) r.flashStrength = fe;
     }
     if (ft < 150) active = true;
   }
 
   for (const r of s.reels) {
-    drawReelCanvas(r.canvas, r.offset, r.flashColor, r.flashStrength);
+    drawReelCanvas(r.canvas, r.offset, r.flashColor, r.flashStrength, r.nudgeVal || 0);
   }
 
   if (active) {
@@ -906,6 +968,7 @@ function openSlot(entry) {
       speed: 0,
       isNearMissReel: false,
       nudgeStart: 0,
+      nudgeVal: 0,
       flashColor: null,
       flashStrength: 0,
     })),
@@ -924,7 +987,7 @@ function openSlot(entry) {
   };
   slotState = s;
 
-  for (const r of s.reels) drawReelCanvas(r.canvas, r.offset, null, 0);
+  for (const r of s.reels) drawReelCanvas(r.canvas, r.offset, null, 0, 0);
 
   Sound.playLoop("spin0", "slot_spin_a.wav", 0.45);
   Sound.playLoop("spin1", "slot_spin_b.wav", 0.45);

@@ -60,11 +60,11 @@ window.TASKLOOT_CONFIG = {
   // 物理带（22 格，仅用于滚动画面；结果由上面的概率表决定）
   // 金 5 / 钻 7 / 点 10；金和钻两侧尽量是点，近失时“差一格”更醒目
   physicalStrip: [
-    "gold", "point", "diamond", "point",
-    "gold", "point", "diamond", "point",
-    "gold", "point", "diamond", "point",
-    "gold", "point", "diamond", "point",
-    "gold", "point", "diamond", "point",
-    "diamond", "diamond"
+    "gold", "diamond", "point", "point",
+    "diamond", "gold", "point", "diamond",
+    "point", "gold", "diamond", "point",
+    "gold", "diamond", "point", "point",
+    "diamond", "gold", "point", "diamond",
+    "point", "point"
   ],
 };
