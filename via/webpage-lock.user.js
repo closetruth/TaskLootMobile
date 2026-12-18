@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         AimLoot 网页锁（Via 专版）
-// @namespace    https://aimloot.local/
+// @name         TaskLoot 网页锁（Via 专版）
+// @namespace    https://taskloot.local/
 // @version      0.1.0
 // @description  在 Via 里锁定抖音网页：完成目标转老虎机，转出「点」才获得滑动额度；额度用完锁屏
 // @match        *://www.douyin.com/*
@@ -16,8 +16,8 @@
   const OVERLAY_ID = "dy-discipline-lock";
   const LOCK_CLASS = "dy-discipline-locked";
   const LOCK_STYLE_ID = "dy-discipline-lock-style";
-  const BADGE_ID = "aimloot-lock-badge";
-  const PANEL_ID = "aimloot-lock-panel";
+  const BADGE_ID = "taskloot-lock-badge";
+  const PANEL_ID = "taskloot-lock-panel";
   const POLL_URL = "http://127.0.0.1:8765/poll";
   const POLL_MS = 3000;
   const POLL_MAX_MS = 60000;
@@ -83,7 +83,7 @@
         '<div style="font-size:52px;margin-bottom:16px;">🔒</div>' +
         '<div style="font-size:22px;font-weight:700;margin-bottom:10px;">今日额度已用完</div>' +
         '<div class="dy-lock-msg" style="font-size:14px;color:rgba(255,255,255,.85);line-height:1.7;"></div>' +
-        '<div style="font-size:12px;color:rgba(255,255,255,.5);line-height:1.8;margin-top:14px;">打开 AimLoot 完成目标 → 转老虎机<br>转出「点」才有滑动额度</div>' +
+        '<div style="font-size:12px;color:rgba(255,255,255,.5);line-height:1.8;margin-top:14px;">打开 TaskLoot 完成目标 → 转老虎机<br>转出「点」才有滑动额度</div>' +
         '</div>';
       overlay.style.cssText =
         "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;" +
@@ -96,7 +96,7 @@
     if (msg) {
       msg.textContent = credits > 0
         ? "剩余 " + credits + " 次滑动"
-        : "额度用完，去 AimLoot 完成目标转老虎机，转出「点」再来滑";
+        : "额度用完，去 TaskLoot 完成目标转老虎机，转出「点」再来滑";
     }
     locked = true;
     enableBlocking();
@@ -275,14 +275,14 @@
       "padding:13px;font-family:-apple-system,'PingFang SC',sans-serif;font-size:12px;" +
       "box-shadow:0 12px 32px rgba(0,0,0,.5);";
     panel.innerHTML =
-      '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">AimLoot 网页锁</div>' +
+      '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">TaskLoot 网页锁</div>' +
       '<div style="color:#9aa2b6;line-height:1.8;">剩余滑动：<b style="color:#ff9f43;font-size:15px;">' + st.credits + '</b><br>' +
       '今日已领取：' + (st.grantedToday || 0) + ' 次<br>' +
       '桥接：' + (pollTimer ? '自动轮询中' : '已停止') + '</div>' +
-      '<div style="color:#6f778c;font-size:11px;line-height:1.6;margin-top:8px;">打开 AimLoot 完成目标转老虎机，转出「点」自动加额度。</div>' +
-      '<button id="aimloot-reset" type="button" style="width:100%;margin-top:10px;border:1px solid #3a4053;background:#222736;color:#ff8fa1;border-radius:9px;padding:8px;font-size:12px;">清零额度</button>';
+      '<div style="color:#6f778c;font-size:11px;line-height:1.6;margin-top:8px;">打开 TaskLoot 完成目标转老虎机，转出「点」自动加额度。</div>' +
+      '<button id="taskloot-reset" type="button" style="width:100%;margin-top:10px;border:1px solid #3a4053;background:#222736;color:#ff8fa1;border-radius:9px;padding:8px;font-size:12px;">清零额度</button>';
     document.documentElement.appendChild(panel);
-    const resetBtn = panel.querySelector("#aimloot-reset");
+    const resetBtn = panel.querySelector("#taskloot-reset");
     resetBtn.addEventListener("click", () => {
       const cur = readState();
       cur.credits = 0;
@@ -294,7 +294,7 @@
     });
   }
 
-  // ---------- 轮询 AimLoot 本地桥接 ----------
+  // ---------- 轮询 TaskLoot 本地桥接 ----------
 
   async function pollGrant() {
     pollTimer = null;

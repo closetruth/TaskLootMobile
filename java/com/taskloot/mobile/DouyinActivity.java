@@ -1,4 +1,4 @@
-package com.aimloot.mobile;
+package com.taskloot.mobile;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -44,7 +44,7 @@ import java.util.Locale;
  *  - 底部工具栏：后退 / 地址搜索框 / 主页 / 菜单
  *  - 地址框既可输入网址也可输入关键词（关键词走抖音站内搜索）
  *  - 滚动时自动隐藏工具栏，回滑或回到顶部再显示
- *  - 额度读写走 JsBridge（AimLootAndroid.getCredits / consumeCredit）
+ *  - 额度读写走 JsBridge（TaskLootAndroid.getCredits / consumeCredit）
  */
 public class DouyinActivity extends Activity {
 
@@ -95,7 +95,7 @@ public class DouyinActivity extends Activity {
         try {
             setupBrowser();
         } catch (Throwable t) {
-            android.util.Log.e("AimLoot", "DouyinActivity init failed", t);
+            android.util.Log.e("TaskLoot", "DouyinActivity init failed", t);
             StringBuilder sb = new StringBuilder(String.valueOf(t));
             StackTraceElement[] st = t.getStackTrace();
             for (int i = 0; i < Math.min(12, st.length); i++) {
@@ -161,7 +161,7 @@ public class DouyinActivity extends Activity {
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(webView, true);
 
-        webView.addJavascriptInterface(new LockBridge(), "AimLootAndroid");
+        webView.addJavascriptInterface(new LockBridge(), "TaskLootAndroid");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -336,7 +336,7 @@ public class DouyinActivity extends Activity {
             }
         });
         back.setOnLongClickListener(v -> {
-            Toast.makeText(this, "退出 AimLoot", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "退出 TaskLoot", Toast.LENGTH_SHORT).show();
             finish();
             return true;
         });
@@ -366,7 +366,7 @@ public class DouyinActivity extends Activity {
             }
         });
         urlInput.setOnLongClickListener(v -> {
-            copyToClipboard("aimloot-url", urlInput.getText().toString());
+            copyToClipboard("taskloot-url", urlInput.getText().toString());
             Toast.makeText(this, "链接已复制", Toast.LENGTH_SHORT).show();
             return true;
         });
@@ -460,7 +460,7 @@ public class DouyinActivity extends Activity {
                 "用系统浏览器打开（Via / Firefox）",
                 "清除抖音网页数据（登录态）",
                 "网页诊断",
-                "退出 AimLoot",
+                "退出 TaskLoot",
         };
         new AlertDialog.Builder(this)
                 .setTitle("菜单")
@@ -476,7 +476,7 @@ public class DouyinActivity extends Activity {
                             webView.reload();
                             break;
                         case 3:
-                            copyToClipboard("aimloot-url", currentUrl);
+                            copyToClipboard("taskloot-url", currentUrl);
                             Toast.makeText(this, "链接已复制", Toast.LENGTH_SHORT).show();
                             break;
                         case 4:
@@ -632,8 +632,8 @@ public class DouyinActivity extends Activity {
             logBuf.append(msg).append('\n');
             if (logBuf.length() > 4000) logBuf.delete(0, logBuf.length() - 4000);
         }
-        // 同步打到 logcat，方便 Termux 里直接 logcat -s AimLoot 抓取
-        android.util.Log.i("AimLoot", msg);
+        // 同步打到 logcat，方便 Termux 里直接 logcat -s TaskLoot 抓取
+        android.util.Log.i("TaskLoot", msg);
     }
 
     private void showDiagnostics() {
@@ -683,7 +683,7 @@ public class DouyinActivity extends Activity {
                 .setTitle("网页诊断")
                 .setView(sv)
                 .setPositiveButton("复制", (d, w) -> {
-                    boolean ok = copyToClipboard("aimloot-log", full);
+                    boolean ok = copyToClipboard("taskloot-log", full);
                     Toast.makeText(this,
                             ok ? "诊断日志已复制，去粘贴发给开发者" : "复制失败，请长按文本手动复制",
                             Toast.LENGTH_SHORT).show();

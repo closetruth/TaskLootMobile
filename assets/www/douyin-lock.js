@@ -1,20 +1,20 @@
 // 由 DouyinActivity 通过 evaluateJavascript 注入到内置浏览器的抖音页面。
-// 额度读写走 JsBridge：AimLootAndroid.getCredits() / consumeCredit() / exitBrowser()
+// 额度读写走 JsBridge：TaskLootAndroid.getCredits() / consumeCredit() / exitBrowser()
 (function () {
   "use strict";
 
-  if (window.__aimlootLockInstalled) return;
-  window.__aimlootLockInstalled = true;
-  window.__aimlootProbe = { credits: -1, locked: false, videoCount: 0 };
+  if (window.__tasklootLockInstalled) return;
+  window.__tasklootLockInstalled = true;
+  window.__tasklootProbe = { credits: -1, locked: false, videoCount: 0 };
 
-  const bridge = window.AimLootAndroid;
+  const bridge = window.TaskLootAndroid;
   if (!bridge) return;
 
   const OVERLAY_ID = "dy-discipline-lock";
   const LOCK_CLASS = "dy-discipline-locked";
   const LOCK_STYLE_ID = "dy-discipline-lock-style";
-  const BADGE_ID = "aimloot-lock-badge";
-  const PANEL_ID = "aimloot-lock-panel";
+  const BADGE_ID = "taskloot-lock-badge";
+  const PANEL_ID = "taskloot-lock-panel";
   const blockedEvents = ["wheel", "touchmove", "keydown"];
 
   let overlay = null;
@@ -75,9 +75,9 @@
         '<div style="padding:0 34px;">' +
         '<div style="font-size:52px;margin-bottom:16px;">🔒</div>' +
         '<div style="font-size:22px;font-weight:700;margin-bottom:10px;">今日额度已用完</div>' +
-        '<div style="font-size:14px;color:rgba(255,255,255,.85);line-height:1.7;">返回 AimLoot 完成目标，转老虎机</div>' +
+        '<div style="font-size:14px;color:rgba(255,255,255,.85);line-height:1.7;">返回 TaskLoot 完成目标，转老虎机</div>' +
         '<div style="font-size:12px;color:rgba(255,255,255,.5);line-height:1.8;margin-top:8px;">转出「点」才有滑动额度</div>' +
-        '<button id="aimloot-lock-back" type="button" style="margin-top:20px;border:none;border-radius:22px;padding:12px 22px;font-size:14px;font-weight:700;background:#fe2c55;color:#fff;">返回 AimLoot 完成目标</button>' +
+        '<button id="taskloot-lock-back" type="button" style="margin-top:20px;border:none;border-radius:22px;padding:12px 22px;font-size:14px;font-weight:700;background:#fe2c55;color:#fff;">返回 TaskLoot 完成目标</button>' +
         '</div>';
       overlay.style.cssText =
         "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;" +
@@ -85,7 +85,7 @@
         "touch-action:none;overscroll-behavior:contain;" +
         "font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;";
       document.documentElement.appendChild(overlay);
-      const back = overlay.querySelector("#aimloot-lock-back");
+      const back = overlay.querySelector("#taskloot-lock-back");
       if (back) back.addEventListener("click", exitBrowser);
     }
     locked = true;
@@ -241,7 +241,7 @@
   }
 
   function renderLock(c) {
-    try { window.__aimlootProbe.locked = c <= 0; window.__aimlootProbe.credits = c; } catch (e) {}
+    try { window.__tasklootProbe.locked = c <= 0; window.__tasklootProbe.credits = c; } catch (e) {}
     if (c <= 0) ensureOverlay();
     else removeOverlay();
   }
@@ -287,13 +287,13 @@
       "padding:13px;font-family:-apple-system,'PingFang SC',sans-serif;font-size:12px;" +
       "box-shadow:0 12px 32px rgba(0,0,0,.5);";
     panel.innerHTML =
-      '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">AimLoot 网页锁</div>' +
+      '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">TaskLoot 网页锁</div>' +
       '<div style="color:#9aa2b6;line-height:1.8;">剩余滑动：<b style="color:#ff9f43;font-size:15px;">' + credits + '</b><br>' +
       '滑动一次自动扣 1 次</div>' +
-      '<div style="color:#6f778c;font-size:11px;line-height:1.6;margin-top:8px;">返回 AimLoot 完成目标，老虎机转出「点」才会加额度。</div>' +
-      '<button id="aimloot-back-btn" type="button" style="width:100%;margin-top:10px;border:1px solid #3a4053;background:#fe2c55;color:#fff;border-radius:9px;padding:9px;font-size:12px;font-weight:700;">返回 AimLoot</button>';
+      '<div style="color:#6f778c;font-size:11px;line-height:1.6;margin-top:8px;">返回 TaskLoot 完成目标，老虎机转出「点」才会加额度。</div>' +
+      '<button id="taskloot-back-btn" type="button" style="width:100%;margin-top:10px;border:1px solid #3a4053;background:#fe2c55;color:#fff;border-radius:9px;padding:9px;font-size:12px;font-weight:700;">返回 TaskLoot</button>';
     document.documentElement.appendChild(panel);
-    const backBtn = panel.querySelector("#aimloot-back-btn");
+    const backBtn = panel.querySelector("#taskloot-back-btn");
     if (backBtn) {
       backBtn.addEventListener("click", () => {
         panel.remove();

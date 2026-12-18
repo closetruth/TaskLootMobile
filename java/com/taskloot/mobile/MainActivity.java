@@ -1,4 +1,4 @@
-package com.aimloot.mobile;
+package com.taskloot.mobile;
 
 import android.Manifest;
 import android.app.Activity;
@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
         ws.setAllowContentAccess(false);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
         ws.setMediaPlaybackRequiresUserGesture(false);
-        webView.addJavascriptInterface(new AppBridge(), "AimLootAndroid");
+        webView.addJavascriptInterface(new AppBridge(), "TaskLootAndroid");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -133,7 +133,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
             runOnUiThread(() -> webView.loadUrl(HOME_URL));
-        }, "aimloot-boot").start();
+        }, "taskloot-boot").start();
     }
 
     private final class AppBridge {
@@ -156,7 +156,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (webView != null) {
             webView.post(() -> webView.evaluateJavascript(
-                    "window.__aimlootRefresh && window.__aimlootRefresh()", null));
+                    "window.__tasklootRefresh && window.__tasklootRefresh()", null));
         }
     }
 

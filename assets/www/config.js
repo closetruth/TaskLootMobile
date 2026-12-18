@@ -1,5 +1,5 @@
 // 可调概率与奖励配置
-window.AIMLOOT_CONFIG = {
+window.TASKLOOT_CONFIG = {
   // 完成一次目标/子目标后触发老虎机的概率；连续未触发达到 pityLimit 次时必触发
   // 默认 50% 概率，4 次内保底（pityLimit = 4）
   defaultTriggerChance: 0.5,

@@ -1,13 +1,13 @@
 "use strict";
 
-/* AimLoot Mobile 前端逻辑
+/* TaskLoot Mobile 前端逻辑
  * 关键规则：
  *  - 完成目标/子目标：基础奖励入账；按概率触发老虎机（50% + 4 次内保底）
  *  - 老虎机三符号：金 / 钻 / 点；只有「点」给 Via 网页锁加滑动额度
  *  - 所有随机结果先结算并写盘，再播放动画，关闭动画不丢奖励
  */
 
-const CFG = window.AIMLOOT_CONFIG;
+const CFG = window.TASKLOOT_CONFIG;
 
 const SYMBOLS = {
   gold: { ch: "金", cls: "sym-gold" },
@@ -207,7 +207,7 @@ function ensureDaily() {
 
 async function apiGetState() {
   const r = await fetch("/api/state", {
-    headers: { "X-AimLoot": "1" },
+    headers: { "X-TaskLoot": "1" },
     cache: "no-store",
   });
   if (!r.ok) throw new Error("HTTP " + r.status);
@@ -217,7 +217,7 @@ async function apiGetState() {
 async function apiSave(payload) {
   const r = await fetch("/api/state", {
     method: "POST",
-    headers: { "X-AimLoot": "1", "Content-Type": "application/json" },
+    headers: { "X-TaskLoot": "1", "Content-Type": "application/json" },
     body: payload,
   });
   if (!r.ok) throw new Error("HTTP " + r.status);
@@ -1472,7 +1472,7 @@ function bindEvents() {
   });
 
   document.getElementById("openDouyinBtn").addEventListener("click", () => {
-    if (!(window.AimLootAndroid && typeof window.AimLootAndroid.openBrowser === "function")) {
+    if (!(window.TaskLootAndroid && typeof window.TaskLootAndroid.openBrowser === "function")) {
       showToast("内置浏览器仅 App 内可用（当前是网页预览）");
       return;
     }
@@ -1480,7 +1480,7 @@ function bindEvents() {
     if (credits <= 0) {
       if (!confirm("当前滑动额度为 0，打开后抖音会被锁定。\n\n仍要打开吗？（完成目标转老虎机可得额度）")) return;
     }
-    window.AimLootAndroid.openBrowser();
+    window.TaskLootAndroid.openBrowser();
   });
 
   const onGoalListClick = (e) => {
@@ -1532,7 +1532,7 @@ function bindEvents() {
     if (el) el.addEventListener("click", onGoalListClick);
   });
 
-  // 目标管理页的子标签：已完成 / 已暂停
+  // 任务管理页的子标签：已完成 / 已暂停
   document.querySelectorAll(".seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.dataset.goalsSub;
@@ -1666,7 +1666,7 @@ function bindEvents() {
 }
 
 // 从内置浏览器返回首页时，由 Android onResume 主动调用：刷新被扣减后的额度
-window.__aimlootRefresh = async function () {
+window.__tasklootRefresh = async function () {
   if (!state) return;
   try {
     const raw = await apiGetState();

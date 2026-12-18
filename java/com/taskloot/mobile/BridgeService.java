@@ -1,4 +1,4 @@
-package com.aimloot.mobile;
+package com.taskloot.mobile;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -16,7 +16,7 @@ import android.os.IBinder;
  */
 public class BridgeService extends Service {
 
-    public static final String CHANNEL_ID = "aimloot_bridge";
+    public static final String CHANNEL_ID = "taskloot_bridge";
     public static final int NOTIFICATION_ID = 1001;
 
     @Override

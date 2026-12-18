@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#0d0f14">
-<title>AimLoot</title>
+<title>TaskLoot</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <header class="topbar">
     <div>
-      <div class="brand">AimLoot</div>
+      <div class="brand">TaskLoot</div>
       <div class="tagline">完成目标 · 老虎机 · 解锁一次滑动</div>
     </div>
     <div class="credit-pill">额度 <b id="topCredit">0</b></div>
@@ -44,7 +44,7 @@
       <div id="historyList" class="history-list"></div>
     </section>
 
-    <!-- 目标管理：已完成 / 已暂停 -->
+    <!-- 任务管理：已完成 / 已暂停 -->
     <section id="tab-goals" class="tab">
       <div class="seg-tabs">
         <button class="seg-btn active" data-goals-sub="done">已完成 (<span id="doneCount">0</span>)</button>
@@ -62,7 +62,7 @@
     <section id="tab-douyin" class="tab">
       <div class="card">
         <button id="openDouyinBtn" class="btn primary open-browser-btn">▶ 打开抖音（内置浏览器）</button>
-        <div class="hint browser-hint">在 AimLoot 内置浏览器里看抖音，每滑动一次自动扣 1 次额度；额度为 0 会被锁住。</div>
+        <div class="hint browser-hint">在 TaskLoot 内置浏览器里看抖音，每滑动一次自动扣 1 次额度；额度为 0 会被锁住。</div>
       </div>
     </section>
 
@@ -122,14 +122,14 @@
         <div class="card-title">额度说明</div>
         <div class="hint">内置浏览器：通过 JsBridge 直接读写额度，滑动一次扣 1 次。<br>
           Via 模式（可选）：本地桥接 <code>http://127.0.0.1:8765/poll</code>，需打开上方的 Via 模式开关。<br>
-          建议在系统设置里关闭 AimLoot 的电池优化，保持前台服务运行。</div>
+          建议在系统设置里关闭 TaskLoot 的电池优化，保持前台服务运行。</div>
       </div>
     </section>
   </main>
 
   <nav class="tabbar">
     <button class="tab-btn active" data-tab="home"><span>首页</span></button>
-    <button class="tab-btn" data-tab="goals"><span>目标管理</span></button>
+    <button class="tab-btn" data-tab="goals"><span>任务管理</span></button>
     <button class="tab-btn" data-tab="douyin"><span>抖音</span></button>
     <button class="tab-btn" data-tab="settings"><span>设置</span></button>
   </nav>

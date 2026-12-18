@@ -1,4 +1,4 @@
-package com.aimloot.mobile;
+package com.taskloot.mobile;
 
 import android.content.Context;
 import android.content.res.AssetManager;
@@ -24,8 +24,8 @@ import java.util.Set;
  * 只监听 127.0.0.1:8765 的本地 HTTP 服务：
  *   GET  /                  -> WebView 界面
  *   GET  /poll              -> Via 网页锁脚本取走待发放滑动额度（带抖音 Origin 校验）
- *   GET  /api/state         -> 读取状态 JSON（需要 X-AimLoot: 1）
- *   POST /api/state         -> 覆盖保存状态 JSON（需要 X-AimLoot: 1）
+ *   GET  /api/state         -> 读取状态 JSON（需要 X-TaskLoot: 1）
+ *   POST /api/state         -> 覆盖保存状态 JSON（需要 X-TaskLoot: 1）
  */
 public final class LocalServer {
 
@@ -60,7 +60,7 @@ public final class LocalServer {
         server = new ServerSocket();
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 32);
-        Thread acceptThread = new Thread(this::acceptLoop, "aimloot-http");
+        Thread acceptThread = new Thread(this::acceptLoop, "taskloot-http");
         acceptThread.setDaemon(false);
         acceptThread.start();
     }
@@ -75,7 +75,7 @@ public final class LocalServer {
         while (!server.isClosed()) {
             try {
                 final Socket socket = server.accept();
-                Thread t = new Thread(() -> handle(socket), "aimloot-http-conn");
+                Thread t = new Thread(() -> handle(socket), "taskloot-http-conn");
                 t.setDaemon(true);
                 t.start();
             } catch (IOException e) {
@@ -158,7 +158,7 @@ public final class LocalServer {
                     StringBuilder h = new StringBuilder();
                     if (origin != null) h.append("Access-Control-Allow-Origin: ").append(origin).append("\r\n");
                     h.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
-                    h.append("Access-Control-Allow-Headers: X-AimLoot, Content-Type\r\n");
+                    h.append("Access-Control-Allow-Headers: X-TaskLoot, Content-Type\r\n");
                     if (origin != null) h.append("Vary: Origin\r\n");
                     send(out, 204, "text/plain", new byte[0], h.toString());
                 } else {
@@ -187,8 +187,8 @@ public final class LocalServer {
             }
 
             if ("/api/state".equals(path)) {
-                if (!"1".equals(headers.get("x-aimloot"))) {
-                    sendText(out, 403, "text/plain", "missing x-aimloot header");
+                if (!"1".equals(headers.get("x-taskloot"))) {
+                    sendText(out, 403, "text/plain", "missing x-taskloot header");
                     return;
                 }
                 if (origin != null && !LOCAL_ORIGINS.contains(origin)) {

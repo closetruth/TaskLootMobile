@@ -1,6 +1,6 @@
-# AimLoot Mobile
+# TaskLoot Mobile
 
-手机版目标管理 + 老虎机 + 内置抖音浏览器网页锁（可选 Via 用户脚本）。纯 Java WebView 壳，Termux 内手工打 APK，不依赖 HBuilderX / Android Studio / 电脑。
+手机版任务管理 + 老虎机 + 内置抖音浏览器网页锁（可选 Via 用户脚本）。纯 Java WebView 壳，Termux 内手工打 APK，不依赖 HBuilderX / Android Studio / 电脑。
 
 ## 规则
 
@@ -43,14 +43,14 @@
 - 只允许 `*.douyin.com` / `*.iesdouyin.com` 在 WebView 内加载；拦截 `snssdk1128://` / `bytedance://` / `intent://` 等深链，不拉起抖音 App
 - 不拦截主文档请求（`shouldInterceptRequest` 会绕过 WebView 的 Cookie 处理，导致抖音反爬 Cookie 存不下、页面无限刷新）；UA 直接由 `WebSettings.setUserAgentString` 提供
 - 页面加载完成后通过 `evaluateJavascript` 注入 `assets/www/douyin-lock.js`
-- 额度读写通过 JsBridge `AimLootAndroid`：
+- 额度读写通过 JsBridge `TaskLootAndroid`：
   - `getCredits()`：读取 `pendingCredits`
   - `consumeCredit()`：原子扣 1 次（原本为 0 返回 -1）
-  - `exitBrowser()`：返回 AimLoot
+  - `exitBrowser()`：返回 TaskLoot
   - `reportScroll(y)` / `reportMedia(json)`：滚动手势与媒体能力上报
 - 每滑动一次（视频元素/currentSrc 变化）扣 1 次额度；额度为 0 时全屏遮罩、暂停静音视频、拦截 touchmove 等；点击遮罩按钮或悬浮徽章「🔒 N」面板里的返回按钮返回首页
 - 登录 Cookie 保存在 App 私有 WebView 数据里，只手动在官方网页登录
-- 返回首页时 `MainActivity.onResume` 调用 `window.__aimlootRefresh()` 刷新被扣减的额度
+- 返回首页时 `MainActivity.onResume` 调用 `window.__tasklootRefresh()` 刷新被扣减的额度
 
 ## Via 模式（可选）
 
@@ -61,22 +61,22 @@
 
 ## 产物
 
-- APK：`~/AimLootMobile/AimLootMobile.apk`（已复制到 `/sdcard/Download/AimLootMobile.apk`）
-- Via 用户脚本：`~/AimLootMobile/via/webpage-lock.user.js`（已复制到 `/sdcard/Download/webpage-lock.user.js`）
+- APK：`~/TaskLootMobile/TaskLoot.apk`（已复制到 `/sdcard/Download/TaskLoot.apk`）
+- Via 用户脚本：`~/TaskLootMobile/via/webpage-lock.user.js`（已复制到 `/sdcard/Download/webpage-lock.user.js`）
 
 ## 安装
 
-1. 点开 `/sdcard/Download/AimLootMobile.apk` 安装（允许未知来源）。
-2. 打开 AimLoot，允许通知权限；看到前台服务通知「AimLoot 运行中」。
-3. 建议在系统设置里把 AimLoot 设为「不受电池优化限制」。
+1. 点开 `/sdcard/Download/TaskLoot.apk` 安装（允许未知来源）。
+2. 打开 TaskLoot，允许通知权限；看到前台服务通知「TaskLoot 运行中」。
+3. 建议在系统设置里把 TaskLoot 设为「不受电池优化限制」。
 4. 首页点「▶ 打开抖音（内置浏览器）」，在抖音网页里手动登录/浏览。
-5. 额度为 0 时会被锁；返回 AimLoot 完成目标/子目标，触发老虎机并转出「点」→ 额度增加 → 再进内置浏览器即可滑动对应次数。
+5. 额度为 0 时会被锁；返回 TaskLoot 完成目标/子目标，触发老虎机并转出「点」→ 额度增加 → 再进内置浏览器即可滑动对应次数。
 6. 想用 Via：设置里打开 Via 模式，并在 Via 里添加 `webpage-lock.user.js`（匹配 `www.douyin.com` / `m.douyin.com`）。
 
 ## 目录结构
 
 ```
-AimLootMobile/
+TaskLootMobile/
 ├── AndroidManifest.xml
 ├── res/                         图标/主题/字符串
 ├── assets/www/
@@ -86,7 +86,7 @@ AimLootMobile/
 │   ├── app.js                   首页逻辑 + 转轮引擎 + 音效管理
 │   ├── sounds/                  老虎机音效（来自 AimLoot 仓库 assets/sounds）
 │   └── douyin-lock.js           注入到内置浏览器抖音页面的锁定脚本
-├── java/com/aimloot/mobile/
+├── java/com/taskloot/mobile/
 │   ├── MainActivity.java        首页 WebView + AppBridge(openBrowser) + onResume 刷新
 │   ├── DouyinActivity.java      内置浏览器 WebView + LockBridge + 注入脚本 + 深链拦截
 │   ├── BridgeService.java       前台服务（specialUse）
@@ -95,19 +95,19 @@ AimLootMobile/
 ├── via/webpage-lock.user.js     Via 网页锁脚本（可选）
 ├── tools/zipalign.py            纯 Python 对齐 + resources.arsc 不压缩
 ├── build.sh                     一键打包
-└── aimloot.keystore             自动生成的签名密钥（请保留，升级要同一份）
+└── taskloot.keystore             自动生成的签名密钥（请保留，升级要同一份）
 ```
 
 ## 本地接口
 
 - `GET /poll`：仅在设置 `allowViaPoll=true` 时取走并清零 `pendingCredits`；只允许抖音 Origin 或无 Origin 请求
-- `GET /api/state`：读取状态（需要 `X-AimLoot: 1`）
-- `POST /api/state`：保存状态（需要 `X-AimLoot: 1` 和 `Content-Type: application/json`）
+- `GET /api/state`：读取状态（需要 `X-TaskLoot: 1`）
+- `POST /api/state`：保存状态（需要 `X-TaskLoot: 1` 和 `Content-Type: application/json`）
 
 ## 重新打包
 
 ```bash
-cd ~/AimLootMobile
+cd ~/TaskLootMobile
 ./build.sh
 ```
 

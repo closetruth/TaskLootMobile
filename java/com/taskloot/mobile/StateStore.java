@@ -1,4 +1,4 @@
-package com.aimloot.mobile;
+package com.taskloot.mobile;
 
 import android.content.Context;
 import org.json.JSONObject;

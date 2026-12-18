@@ -1,13 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# AimLoot Mobile 纯 Termux 打包脚本：
+# TaskLoot Mobile 纯 Termux 打包脚本：
 #   aapt2 -> javac -> d8 -> zipalign.py -> apksigner
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 ANDROID_JAR="${ANDROID_JAR:-$HOME/android-sdk/android.jar}"
 OUT="$ROOT/build"
-KS="$ROOT/aimloot.keystore"
-APK="$ROOT/AimLootMobile.apk"
+KS="$ROOT/taskloot.keystore"
+APK="$ROOT/TaskLoot.apk"
 
 if [ ! -f "$ANDROID_JAR" ]; then
   echo "找不到 android.jar: $ANDROID_JAR" >&2
@@ -57,21 +57,21 @@ KS_PROPS="$ROOT/keystore.properties"
 if [ -f "$KS_PROPS" ]; then
   . "$KS_PROPS"
 fi
-: "${AIMLOOT_KS_PASS:=$(cat "$ROOT/.ks_pass" 2>/dev/null)}"
-if [ -z "$AIMLOOT_KS_PASS" ]; then
-  echo "缺少签名口令：请在 keystore.properties 或环境变量 AIMLOOT_KS_PASS 中设置" >&2
+: "${TASKLOOT_KS_PASS:=$(cat "$ROOT/.ks_pass" 2>/dev/null)}"
+if [ -z "$TASKLOOT_KS_PASS" ]; then
+  echo "缺少签名口令：请在 keystore.properties 或环境变量 TASKLOOT_KS_PASS 中设置" >&2
   exit 1
 fi
 if [ ! -f "$KS" ]; then
   keytool -genkeypair \
-    -keystore "$KS" -alias aimloot \
+    -keystore "$KS" -alias taskloot \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass "$AIMLOOT_KS_PASS" -keypass "$AIMLOOT_KS_PASS" \
-    -dname "CN=AimLoot, O=AimLoot, C=CN" >/dev/null 2>&1
+    -storepass "$TASKLOOT_KS_PASS" -keypass "$TASKLOOT_KS_PASS" \
+    -dname "CN=TaskLoot, O=TaskLoot, C=CN" >/dev/null 2>&1
 fi
 apksigner sign \
-  --ks "$KS" --ks-key-alias aimloot \
-  --ks-pass "pass:$AIMLOOT_KS_PASS" --key-pass "pass:$AIMLOOT_KS_PASS" \
+  --ks "$KS" --ks-key-alias taskloot \
+  --ks-pass "pass:$TASKLOOT_KS_PASS" --key-pass "pass:$TASKLOOT_KS_PASS" \
   --out "$APK" "$OUT/aligned.apk"
 
 echo "[7/7] 校验"
