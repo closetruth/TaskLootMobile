@@ -22,6 +22,7 @@ let persistChain = Promise.resolve();
 let lastPersistAt = 0;
 let syncing = false;
 let toastTimer = null;
+const collapsedGoals = new Set(); // 折叠的根目标（仅内存，默认展开）
 let slotState = null;
 let rafId = null;
 
@@ -1004,6 +1005,10 @@ function renderGoalCard(g, subs) {
     </div>`;
   }).join("")}</div>` : "";
 
+  const collapsed = collapsedGoals.has(g.id);
+  const foldBtn = subs.length
+    ? `<button class="fold-btn ${collapsed ? "collapsed" : ""}" data-fold="${g.id}" aria-label="展开或折叠">▾</button>`
+    : "";
   const statusBtn = g.done ? "" :
     `<button class="status-btn ${isActive ? "pause" : "start"}" data-toggle-status="${g.id}">${isActive ? "暂停" : "开始"}</button>`;
   const statusTag = g.done ? "" :
@@ -1018,10 +1023,11 @@ function renderGoalCard(g, subs) {
       </div>
       ${statusBtn}
       <button class="icon-btn" data-add-sub="${g.id}" ${g.done ? "disabled" : ""}>＋子</button>
+      ${foldBtn}
       <button class="icon-btn danger" data-del="${g.id}">×</button>
     </div>
-    ${subsHtml}
-    ${blocked ? '<div class="goal-note">先完成所有子目标，才能完成这个目标</div>' : ""}
+    ${collapsed ? "" : subsHtml}
+    ${collapsed || !blocked ? "" : '<div class="goal-note">先完成所有子目标，才能完成这个目标</div>'}
   </div>`;
 }
 
@@ -1192,7 +1198,12 @@ function bindEvents() {
   const onGoalListClick = (e) => {
     const btn = e.target.closest("button");
     if (!btn) return;
-    if (btn.dataset.complete && !btn.disabled) completeGoal(btn.dataset.complete);
+    if (btn.dataset.fold) {
+      const fid = btn.dataset.fold;
+      if (collapsedGoals.has(fid)) collapsedGoals.delete(fid); else collapsedGoals.add(fid);
+      renderGoals();
+    }
+    else if (btn.dataset.complete && !btn.disabled) completeGoal(btn.dataset.complete);
     else if (btn.dataset.addSub && !btn.disabled) addSubtask(btn.dataset.addSub);
     else if (btn.dataset.toggleStatus && !btn.disabled) toggleGoalStatus(btn.dataset.toggleStatus);
     else if (btn.dataset.del) deleteGoal(btn.dataset.del);
