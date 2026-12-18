@@ -23,6 +23,10 @@ let lastPersistAt = 0;
 let syncing = false;
 let toastTimer = null;
 const collapsedGoals = new Set(); // 折叠的根目标（仅内存，默认展开）
+const expandedContainers = new Set(); // 展开的分组子目标（仅内存，默认收起，聚焦路径自动展开）
+let lastFocusLeafId = null;
+let lastTickAt = Date.now();
+let lastTimerPersistAt = 0;
 let slotState = null;
 let rafId = null;
 
@@ -86,6 +90,7 @@ function defaultState() {
       allowViaPoll: false,
       soundEnabled: true,
       soundVolume: 0.8,
+      subtaskMinMinutes: 10,
     },
     daily: { date: todayStr(), completed: 0, grantedCredits: 0 },
     pendingCredits: 0,
@@ -97,12 +102,19 @@ function normalizeState(raw) {
   if (!raw || typeof raw !== "object") return base;
 
   const s = base;
+  const rawSet0 = raw.settings && typeof raw.settings === "object" ? raw.settings : {};
+  let minMinutes = parseInt(rawSet0.subtaskMinMinutes, 10);
+  if (!Number.isFinite(minMinutes)) minMinutes = 10;
+  minMinutes = clamp(minMinutes, 0, 240);
+  const defTargetSec = minMinutes * 60;
   s.goals = Array.isArray(raw.goals) ? raw.goals
     .filter((g) => g && typeof g.id === "string")
     .map((g) => {
       const isSub = !!g.parentId;
       const defReward = isSub ? CFG.subtaskReward : CFG.topReward;
       const rw = g.reward && typeof g.reward === "object" ? g.reward : {};
+      const hasTarget = g.targetSec != null && Number.isFinite(Number(g.targetSec));
+      const sec = Math.max(0, Number(g.activeSec) || 0);
       return {
         id: g.id,
         title: String(g.title || ""),
@@ -111,12 +123,28 @@ function normalizeState(raw) {
         status: isSub ? null : (g.status === "paused" ? "paused" : "active"),
         createdAt: Number(g.createdAt) || Date.now(),
         doneAt: g.doneAt || null,
+        activeSec: sec,
+        targetSec: isSub ? (hasTarget ? Math.max(0, Number(g.targetSec)) : defTargetSec) : 0,
+        isLegacy: !!g.isLegacy,
+        focusId: isSub ? null : (typeof g.focusId === "string" ? g.focusId : null),
         reward: {
           gold: typeof rw.gold === "number" ? rw.gold : defReward.gold,
           diamond: typeof rw.diamond === "number" ? rw.diamond : defReward.diamond,
         },
       };
     }) : [];
+
+  // 孤儿节点（父节点已不存在）当作根目标
+  (function fixOrphans() {
+    const ids = new Set(s.goals.map((g) => g.id));
+    s.goals.forEach((g) => {
+      if (g.parentId && !ids.has(g.parentId)) {
+        g.parentId = null;
+        g.status = g.done ? null : "active";
+        g.targetSec = 0;
+      }
+    });
+  })();
 
   // 同一时间只有一个进行中的根目标；旧数据按「最新的未完成目标」选一个
   (function normalizeGoalStatus() {
@@ -152,6 +180,7 @@ function normalizeState(raw) {
     allowViaPoll: !!set.allowViaPoll,
     soundEnabled: set.soundEnabled !== false,
     soundVolume: clamp(soundVolume, 0, 1),
+    subtaskMinMinutes: minMinutes,
   };
 
   const daily = raw.daily && typeof raw.daily === "object" ? raw.daily : {};
@@ -362,18 +391,39 @@ function settleSpin(g, base, forced) {
 }
 
 function completeGoal(id) {
-  const g = state.goals.find((x) => x.id === id);
+  const g = findGoal(id);
   if (!g || g.done) return;
 
-  const subs = state.goals.filter((x) => x.parentId === id);
-  if (subs.some((s) => !s.done)) {
-    showToast("请先完成所有子目标");
-    return;
+  const kids = childrenOf(id);
+  const isGroup = kids.length > 0;
+
+  if (isGroup) {
+    const leaves = leavesOf(g);
+    if (leaves.some((l) => !l.done)) {
+      showToast("请先完成所有子目标");
+      return;
+    }
+  } else {
+    // 叶子子目标：需达到最短运行时长（根目标不设门槛）
+    const target = Number(g.targetSec) || 0;
+    const doneSec = Number(g.activeSec) || 0;
+    if (target > 0 && doneSec < target) {
+      showToast(`「${g.title}」还需运行 ${fmtDur(Math.ceil(target - doneSec))} 才能完成`);
+      return;
+    }
   }
 
   ensureDaily();
+  const now = Date.now();
+  if (isGroup) {
+    // 分组完成：整棵子树的分组节点一并标记完成（与桌面版一致，只发一次奖励/老虎机）
+    subtreeNodes(g).forEach((n) => {
+      if (n !== g && !n.done) { n.done = true; n.doneAt = now; }
+    });
+  }
   g.done = true;
-  g.doneAt = Date.now();
+  g.doneAt = now;
+  if (!g.parentId) collapsedGoals.delete(g.id);
 
   const reward = g.reward || (g.parentId ? CFG.subtaskReward : CFG.topReward);
   state.inventory.gold = round(state.inventory.gold + reward.gold, 4);
@@ -982,31 +1032,169 @@ function sortGoals(list, doneMode) {
   });
 }
 
-function renderGoalCard(g, subs) {
-  const doneSubs = subs.filter((s) => s.done).length;
+// ---------- 目标树辅助 ----------
+
+function findGoal(id) {
+  return state.goals.find((x) => x.id === id) || null;
+}
+
+function childrenOf(id) {
+  return state.goals.filter((x) => x.parentId === id);
+}
+
+function isContainer(g) {
+  return state.goals.some((x) => x.parentId === g.id);
+}
+
+function subtreeNodes(g) {
+  const out = [g];
+  childrenOf(g.id).forEach((c) => {
+    subtreeNodes(c).forEach((n) => out.push(n));
+  });
+  return out;
+}
+
+function leavesOf(g) {
+  return subtreeNodes(g).filter((n) => !isContainer(n));
+}
+
+function rollupActiveSec(g) {
+  return leavesOf(g).reduce((sum, n) => sum + (Number(n.activeSec) || 0), 0);
+}
+
+function rollupTargetSec(g) {
+  return leavesOf(g).reduce((sum, n) => sum + (Number(n.targetSec) || 0), 0);
+}
+
+// 子节点排序：未完成在上、已完成在下，各自新的在前
+function sortKids(list) {
+  return list.slice().sort((a, b) => {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    const ka = goalSortKey(a, false);
+    const kb = goalSortKey(b, false);
+    if (ka === kb) return 0;
+    return kb - ka;
+  });
+}
+
+function activeRoot() {
+  return state.goals.find((g) => !g.parentId && !g.done && g.status === "active") || null;
+}
+
+function firstUnfinishedLeaf(node) {
+  const kids = sortKids(childrenOf(node.id));
+  if (!kids.length) return node.done ? null : node;
+  for (const k of kids) {
+    const f = firstUnfinishedLeaf(k);
+    if (f) return f;
+  }
+  return null;
+}
+
+function focusLeafOf(root) {
+  if (!root) return null;
+  const leaves = leavesOf(root).filter((l) => !l.done);
+  if (!leaves.length) return null;
+  if (root.focusId) {
+    const chosen = leaves.find((l) => l.id === root.focusId);
+    if (chosen) return chosen;
+  }
+  return firstUnfinishedLeaf(root);
+}
+
+function currentFocusLeaf() {
+  return focusLeafOf(activeRoot());
+}
+
+function ancestorsOf(id) {
+  const out = [];
+  let cur = findGoal(id);
+  while (cur && cur.parentId) {
+    cur = findGoal(cur.parentId);
+    if (!cur) break;
+    out.push(cur);
+  }
+  return out;
+}
+
+function expandAncestors(id) {
+  ancestorsOf(id).forEach((a) => {
+    if (!a.parentId) collapsedGoals.delete(a.id);
+    else expandedContainers.add(a.id);
+  });
+}
+
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return h + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+  return m + ":" + String(s).padStart(2, "0");
+}
+
+function isLeafLocked(n) {
+  if (isContainer(n) || n.done) return false;
+  const target = Number(n.targetSec) || 0;
+  return target > 0 && (Number(n.activeSec) || 0) < target;
+}
+
+function nodeTimeText(n) {
+  if (isContainer(n)) return "合计 " + fmtDur(rollupActiveSec(n));
+  const target = Number(n.targetSec) || 0;
+  return "运行 " + fmtDur(n.activeSec) + (target > 0 ? "/" + fmtDur(target) : "");
+}
+
+// 递归渲染子目标树
+function renderSubRows(g, depth, ctx) {
+  const kids = sortKids(childrenOf(g.id));
+  if (!kids.length) return "";
+  let html = "";
+  for (const s of kids) {
+    const container = isContainer(s);
+    const indent = depth * 18;
+    const focusCls = ctx.focusId === s.id ? " focused" : (ctx.focusPath.has(s.id) ? " focus-path" : "");
+    const rowCls = "sub-row" + (s.done ? " done" : "") + (container ? " group" : "") + focusCls + (isLeafLocked(s) ? " locked" : "");
+    let inner = "";
+    if (container) {
+      const leaves = leavesOf(s);
+      const doneLeaves = leaves.filter((l) => l.done).length;
+      const expanded = expandedContainers.has(s.id);
+      inner += `<button class="fold-btn small ${expanded ? "" : "collapsed"}" data-sub-fold="${s.id}" aria-label="展开或折叠">▾</button>`;
+      inner += `<button class="check ${s.done ? "done" : ""}" data-complete="${s.id}" ${s.done ? "disabled" : ""}>${s.done ? "✓" : ""}</button>`;
+      inner += `<div class="sub-title">${escapeHtml(s.title)} <span class="sub-count">(${doneLeaves}/${leaves.length})</span></div>`;
+      inner += `<div class="sub-time" data-time-id="${s.id}">${nodeTimeText(s)}</div>`;
+      inner += `<button class="icon-btn" data-decompose="${s.id}" ${s.done ? "disabled" : ""}>分解</button>`;
+      inner += `<button class="icon-btn danger" data-del="${s.id}">×</button>`;
+      html += `<div class="sub-block" style="margin-left:${indent}px"><div class="${rowCls}" data-node="${s.id}">${inner}</div>`;
+      if (expanded) html += renderSubRows(s, depth + 1, ctx);
+      html += `</div>`;
+    } else {
+      inner += `<button class="check ${s.done ? "done" : ""}" data-complete="${s.id}" ${s.done ? "disabled" : ""}>${s.done ? "✓" : ""}</button>`;
+      inner += `<div class="sub-title" data-focus="${s.id}">${escapeHtml(s.title)}</div>`;
+      inner += `<div class="sub-time" data-time-id="${s.id}">${nodeTimeText(s)}</div>`;
+      inner += `<button class="icon-btn" data-decompose="${s.id}" ${s.done ? "disabled" : ""}>分解</button>`;
+      inner += `<button class="icon-btn danger" data-del="${s.id}">×</button>`;
+      html += `<div class="sub-block" style="margin-left:${indent}px"><div class="${rowCls}" data-node="${s.id}">${inner}</div></div>`;
+    }
+  }
+  return html;
+}
+
+function renderGoalCard(g, ctx) {
+  const leaves = leavesOf(g);
+  const doneLeaves = leaves.filter((l) => l.done).length;
   const reward = g.reward || CFG.topReward;
-  const blocked = !g.done && subs.some((s) => !s.done);
+  const blocked = !g.done && leaves.some((l) => !l.done);
   const isActive = !g.done && g.status === "active";
   const isPaused = !g.done && !isActive;
-
-  // 子目标：未完成在上、已完成在下，各自新的在前
-  const orderedSubs = subs.slice().sort((a, b) => {
-    if (a.done !== b.done) return a.done ? 1 : -1;
-    return goalSortKey(b, false) - goalSortKey(a, false);
-  });
-
-  const subsHtml = orderedSubs.length ? `<div class="sub-list">${orderedSubs.map((s) => {
-    const sr = s.reward || CFG.subtaskReward;
-    return `<div class="sub-row ${s.done ? "done" : ""}">
-      <button class="check ${s.done ? "done" : ""}" data-complete="${s.id}" ${s.done ? "disabled" : ""}>${s.done ? "✓" : ""}</button>
-      <div class="sub-title">${escapeHtml(s.title)}</div>
-      <div class="sub-reward">金${fmt(sr.gold)} 钻${fmt(sr.diamond)}</div>
-      <button class="icon-btn danger" data-del="${s.id}">×</button>
-    </div>`;
-  }).join("")}</div>` : "";
-
   const collapsed = collapsedGoals.has(g.id);
-  const foldBtn = subs.length
+
+  const subsHtml = leaves.length
+    ? `<div class="sub-list">${renderSubRows(g, 0, ctx)}</div>`
+    : "";
+
+  const foldBtn = leaves.length
     ? `<button class="fold-btn ${collapsed ? "collapsed" : ""}" data-fold="${g.id}" aria-label="展开或折叠">▾</button>`
     : "";
   const statusBtn = g.done ? "" :
@@ -1019,10 +1207,10 @@ function renderGoalCard(g, subs) {
       <button class="check ${g.done ? "done" : ""}" data-complete="${g.id}" ${g.done ? "disabled" : ""}>${g.done ? "✓" : ""}</button>
       <div class="goal-main">
         <div class="goal-title">${escapeHtml(g.title)}</div>
-        <div class="goal-meta">${statusTag}奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}${subs.length ? " · 子目标 " + doneSubs + "/" + subs.length : ""}</div>
+        <div class="goal-meta">${statusTag}奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}${leaves.length ? " · 子目标 " + doneLeaves + "/" + leaves.length : ""}</div>
       </div>
       ${statusBtn}
-      <button class="icon-btn" data-add-sub="${g.id}" ${g.done ? "disabled" : ""}>＋子</button>
+      <button class="icon-btn" data-decompose="${g.id}" ${g.done ? "disabled" : ""}>分解</button>
       ${foldBtn}
       <button class="icon-btn danger" data-del="${g.id}">×</button>
     </div>
@@ -1039,23 +1227,34 @@ function renderGoals() {
   const active = sortGoals(tops.filter((g) => !g.done && g.status === "active"), false);
   const paused = sortGoals(tops.filter((g) => !g.done && g.status !== "active"), false);
   const done = sortGoals(tops.filter((g) => g.done), true);
-  const subsOf = (g) => state.goals.filter((s) => s.parentId === g.id);
+
+  // 聚焦路径自动展开（仅在焦点叶子变化时触发，之后允许手动折叠）
+  const ar = activeRoot();
+  const fl = ar ? focusLeafOf(ar) : null;
+  if (fl && fl.id !== lastFocusLeafId) {
+    lastFocusLeafId = fl.id;
+    expandAncestors(fl.id);
+  }
+  const ctx = {
+    focusId: fl ? fl.id : null,
+    focusPath: new Set(fl ? ancestorsOf(fl.id).map((a) => a.id) : []),
+  };
 
   if (list) {
     const homeItems = active.concat(paused);
     list.innerHTML = homeItems.length
-      ? homeItems.map((g) => renderGoalCard(g, subsOf(g))).join("")
+      ? homeItems.map((g) => renderGoalCard(g, ctx)).join("")
       : '<div class="empty">没有进行中的目标，添加一个吧</div>';
   }
 
   if (doneList) {
     doneList.innerHTML = done.length
-      ? done.map((g) => renderGoalCard(g, subsOf(g))).join("")
+      ? done.map((g) => renderGoalCard(g, ctx)).join("")
       : '<div class="empty">还没有已完成的目标</div>';
   }
   if (pausedList) {
     pausedList.innerHTML = paused.length
-      ? paused.map((g) => renderGoalCard(g, subsOf(g))).join("")
+      ? paused.map((g) => renderGoalCard(g, ctx)).join("")
       : '<div class="empty">没有已暂停的目标</div>';
   }
   const dc = document.getElementById("doneCount");
@@ -1075,10 +1274,46 @@ function toggleGoalStatus(id) {
       if (!x.parentId && !x.done && x.id !== id && x.status === "active") x.status = "paused";
     });
     g.status = "active";
+    lastFocusLeafId = null;
     showToast(`「${g.title}」开始进行`);
   }
+  lastTickAt = Date.now();
   persist();
   renderAll();
+}
+
+// 计时时只更新时间和锁定样式，不重建整个列表
+function updateTimerDom() {
+  if (!state) return;
+  document.querySelectorAll("[data-time-id]").forEach((el) => {
+    const n = findGoal(el.dataset.timeId);
+    if (n) el.textContent = nodeTimeText(n);
+  });
+  document.querySelectorAll(".sub-row[data-node]").forEach((row) => {
+    const n = findGoal(row.dataset.node);
+    if (n) row.classList.toggle("locked", isLeafLocked(n));
+  });
+}
+
+// 前台计时：只给「当前进行中目标」的聚焦叶子累计运行时间
+function tickActiveTimer() {
+  const now = Date.now();
+  const dt = Math.min(3, Math.max(0, (now - lastTickAt) / 1000));
+  lastTickAt = now;
+  if (!state || document.visibilityState !== "visible") return;
+  const leaf = currentFocusLeaf();
+  if (!leaf) return;
+  const before = Number(leaf.activeSec) || 0;
+  const target = Number(leaf.targetSec) || 0;
+  leaf.activeSec = round(before + dt, 1);
+  updateTimerDom();
+  if (target > 0 && before < target && leaf.activeSec >= target) {
+    showToast(`「${leaf.title}」已运行达标，可以完成了`);
+  }
+  if (now - lastTimerPersistAt >= 10000) {
+    lastTimerPersistAt = now;
+    persist();
+  }
 }
 
 function updatePityHint() {
@@ -1091,6 +1326,8 @@ function updatePityHint() {
 function renderSettings() {
   document.getElementById("setChance").value = Math.round(state.settings.triggerChance * 100);
   document.getElementById("setPity").value = state.settings.pityLimit;
+  const minMin = document.getElementById("setMinMin");
+  if (minMin) minMin.value = state.settings.subtaskMinMinutes == null ? 10 : state.settings.subtaskMinMinutes;
   document.getElementById("setVia").checked = !!state.settings.allowViaPoll;
   document.getElementById("setSound").checked = state.settings.soundEnabled !== false;
   document.getElementById("setVolume").value = Math.round((state.settings.soundVolume == null ? 0.8 : state.settings.soundVolume) * 100);
@@ -1140,37 +1377,88 @@ function addGoal() {
   showToast(hasActive ? "已添加目标（已暂停，点「开始」运行）" : "已添加目标");
 }
 
-function addSubtask(parentId) {
-  const parent = state.goals.find((g) => g.id === parentId);
-  if (!parent) return;
-  const raw = prompt("子目标名称（多个用逗号分隔）") || "";
-  const titles = raw.replace(/，/g, ",").split(",").map((t) => t.trim()).filter(Boolean);
-  if (!titles.length) return;
+function decomposeGoal(id) {
+  const node = findGoal(id);
+  if (!node || node.done) return;
+  const container = isContainer(node);
+  const raw = prompt(
+    container
+      ? "分解「" + node.title + "」：添加子项（多个用逗号分隔）"
+      : "分解「" + node.title + "」：子项名称（多个用逗号分隔）") || "";
+  const parsed = raw.replace(/，/g, ",").split(",").map((t) => t.trim()).filter(Boolean);
+  if (!parsed.length) return;
+  // 已有的同名子项不重复添加
+  const existing = new Set(childrenOf(id).map((s) => s.title.trim()));
+  const titles = parsed.filter((t) => !existing.has(t));
+  if (!titles.length) {
+    showToast("这些子目标已经存在");
+    return;
+  }
   const now = Date.now();
+  const targetSec = clamp(Number(state.settings.subtaskMinMinutes) || 0, 0, 240) * 60;
+
+  if (!container) {
+    // 叶子 -> 分组：已有计时进度迁入「原标题（原进度）」legacy 叶子，新子项从 0 开始
+    const oldActive = Number(node.activeSec) || 0;
+    const oldTarget = Number(node.targetSec) || 0;
+    if (oldActive > 0 && !node.isLegacy) {
+      state.goals.push({
+        id: uid("s"),
+        title: node.title + "（原进度）",
+        parentId: node.id,
+        done: false,
+        status: null,
+        isLegacy: true,
+        activeSec: oldActive,
+        targetSec: oldTarget,
+        createdAt: now - 1000 - titles.length,
+        doneAt: null,
+        reward: Object.assign({}, CFG.subtaskReward),
+      });
+    }
+    node.activeSec = 0;
+    node.targetSec = 0; // 分组自身不计时，按叶子汇总
+    node.isLegacy = false;
+  }
+
   // 第一批标题在前（createdAt 最大），所以输入的「子项1, 子项2」显示顺序不变
   titles.forEach((title, i) => {
     state.goals.push({
       id: uid("s"),
       title,
-      parentId,
+      parentId: id,
       done: false,
       status: null,
+      isLegacy: false,
+      activeSec: 0,
+      targetSec,
       createdAt: now + (titles.length - i),
       doneAt: null,
       reward: Object.assign({}, CFG.subtaskReward),
     });
   });
+
+  if (node.parentId) expandedContainers.add(node.id);
+  else collapsedGoals.delete(node.id);
+  expandAncestors(node.id);
+  lastFocusLeafId = null;
   persist();
   renderAll();
-  if (titles.length > 1) showToast(`已添加 ${titles.length} 个子目标`);
+  showToast(container ? `已添加 ${titles.length} 个子目标` : `已分解为 ${titles.length} 个子目标`);
 }
 
 function deleteGoal(id) {
-  const g = state.goals.find((x) => x.id === id);
+  const g = findGoal(id);
   if (!g) return;
-  const extra = g.parentId ? "" : "（连同子目标）";
+  const extra = isContainer(g) ? "（连同子目标）" : "";
   if (!confirm(`确定删除「${g.title}」${extra}吗？`)) return;
-  state.goals = state.goals.filter((x) => x.id !== id && x.parentId !== id);
+  const ids = new Set(subtreeNodes(g).map((n) => n.id));
+  state.goals = state.goals.filter((x) => !ids.has(x.id));
+  ids.forEach((i) => {
+    collapsedGoals.delete(i);
+    expandedContainers.delete(i);
+  });
+  lastFocusLeafId = null;
   persist();
   renderAll();
 }
@@ -1196,6 +1484,31 @@ function bindEvents() {
   });
 
   const onGoalListClick = (e) => {
+    const focusEl = e.target.closest("[data-focus]");
+    if (focusEl) {
+      const leaf = findGoal(focusEl.dataset.focus);
+      if (leaf && !leaf.done) {
+        let root = leaf;
+        while (root.parentId) {
+          root = findGoal(root.parentId);
+          if (!root) break;
+        }
+        if (root && !root.parentId) {
+          root.focusId = leaf.id;
+          lastFocusLeafId = null;
+          lastTickAt = Date.now();
+          expandAncestors(leaf.id);
+          if (root.status !== "active") root.status = "active";
+          state.goals.forEach((x) => {
+            if (!x.parentId && !x.done && x.id !== root.id && x.status === "active") x.status = "paused";
+          });
+          persist();
+          renderAll();
+          showToast(`已聚焦「${leaf.title}」`);
+        }
+      }
+      return;
+    }
     const btn = e.target.closest("button");
     if (!btn) return;
     if (btn.dataset.fold) {
@@ -1203,8 +1516,13 @@ function bindEvents() {
       if (collapsedGoals.has(fid)) collapsedGoals.delete(fid); else collapsedGoals.add(fid);
       renderGoals();
     }
+    else if (btn.dataset.subFold) {
+      const sid = btn.dataset.subFold;
+      if (expandedContainers.has(sid)) expandedContainers.delete(sid); else expandedContainers.add(sid);
+      renderGoals();
+    }
     else if (btn.dataset.complete && !btn.disabled) completeGoal(btn.dataset.complete);
-    else if (btn.dataset.addSub && !btn.disabled) addSubtask(btn.dataset.addSub);
+    else if (btn.dataset.decompose && !btn.disabled) decomposeGoal(btn.dataset.decompose);
     else if (btn.dataset.toggleStatus && !btn.disabled) toggleGoalStatus(btn.dataset.toggleStatus);
     else if (btn.dataset.del) deleteGoal(btn.dataset.del);
   };
@@ -1258,6 +1576,19 @@ function bindEvents() {
     renderHeader();
     persist();
   });
+
+  const setMinMin = document.getElementById("setMinMin");
+  if (setMinMin) {
+    setMinMin.addEventListener("change", () => {
+      let v = parseInt(setMinMin.value, 10);
+      if (!Number.isFinite(v)) v = 10;
+      v = clamp(v, 0, 240);
+      setMinMin.value = v;
+      state.settings.subtaskMinMinutes = v;
+      persist();
+      showToast(v > 0 ? `新建子目标需运行满 ${v} 分钟才能完成` : "已取消子目标最短运行时长");
+    });
+  }
 
   const setSound = document.getElementById("setSound");
   setSound.addEventListener("change", () => {
@@ -1315,6 +1646,9 @@ function bindEvents() {
     if (!confirm("重置全部数据？目标、金币、钻石、额度、历史都会清空，无法恢复。")) return;
     state = defaultState();
     ensureDaily();
+    collapsedGoals.clear();
+    expandedContainers.clear();
+    lastFocusLeafId = null;
     persist();
     closeSlot();
     renderAll();
@@ -1322,7 +1656,12 @@ function bindEvents() {
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") syncPending();
+    lastTickAt = Date.now();
+    if (document.visibilityState === "visible") {
+      syncPending();
+    } else if (state) {
+      persist();
+    }
   });
 }
 
@@ -1354,6 +1693,7 @@ async function init() {
   }
   renderAll();
   setInterval(syncPending, 3000);
+  setInterval(tickActiveTimer, 1000);
 }
 
 init();
