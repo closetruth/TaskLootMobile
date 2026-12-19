@@ -24,7 +24,8 @@ let syncing = false;
 let toastTimer = null;
 const collapsedGoals = new Set(); // 折叠的根任务（仅内存，默认展开）
 const expandedContainers = new Set(); // 展开的分组子任务（仅内存，默认收起，聚焦路径自动展开）
-const selectedNodeByRoot = new Map(); // 每张任务卡选中的节点（仅内存；空串表示选中根任务）
+const selectedNodeByRoot = new Map(); // 任务管理页卡片选中的节点（仅内存；无记录=未选中）
+let homeSelectedId = null; // 首页统一任务树当前选中的节点（仅内存）
 let lastFocusLeafId = null;
 let lastTickAt = Date.now();
 let lastTimerPersistAt = 0;
@@ -482,11 +483,9 @@ function completeGoal(id) {
   if (root) {
     const next = syncRootFocus(root);
     if (next) {
-      selectedNodeByRoot.set(root.id, next.id);
       lastFocusLeafId = null;
       expandAncestors(next.id);
     } else {
-      selectedNodeByRoot.set(root.id, "");
       lastFocusLeafId = null;
     }
   }
@@ -1195,10 +1194,9 @@ function rollupTargetSec(g) {
   return leavesOf(g).reduce((sum, n) => sum + (Number(n.targetSec) || 0), 0);
 }
 
-// 子节点排序：未完成在上、已完成在下，各自新的在前
+// 文件夹式排序：同级只按创建时间倒序，完成状态变化不改变条目位置
 function sortKids(list) {
   return list.slice().sort((a, b) => {
-    if (a.done !== b.done) return a.done ? 1 : -1;
     const ka = goalSortKey(a, false);
     const kb = goalSortKey(b, false);
     if (ka === kb) return 0;
@@ -1307,57 +1305,63 @@ function detailTimeText(n) {
   return "运行 " + fmtDur(n.activeSec) + (target > 0 ? " / " + fmtDur(target) : "");
 }
 
-// 桌面版风格紧凑树：行内只负责选中与折叠，动作统一放到详情面板
-function renderSubRows(g, ctx) {
-  const kids = sortKids(childrenOf(g.id));
-  if (!kids.length) return "";
-  let html = "";
-  for (const s of kids) {
-    const container = isContainer(s);
-    const isFocus = ctx.focusId === s.id;
-    const inFocusPath = ctx.focusPath.has(s.id);
-    const selected = ctx.selectedId === s.id;
-    let rowCls = "tree-row " + (container ? "group" : "leaf");
-    if (s.done) rowCls += " done";
-    if (selected) rowCls += " selected";
-    if (isFocus) rowCls += " focused";
-    if (inFocusPath && !isFocus) rowCls += " focus-path";
-    if (isLeafLocked(s)) rowCls += " locked";
-
-    let inner = "";
-    if (container) {
-      const leaves = leavesOf(s);
-      const doneLeaves = leaves.filter((l) => l.done).length;
-      const expanded = expandedContainers.has(s.id);
-      const isCurrent = isFocus || inFocusPath;
-      const marker = s.done ? "✓" : isCurrent ? "●" : "";
-      const markerCls = s.done ? "marker-done" : isCurrent ? "marker-current" : "";
-      inner += `<button class="fold-btn tree-fold ${expanded ? "" : "collapsed"}" data-sub-fold="${s.id}" aria-label="展开或折叠">▾</button>`;
-      inner += `<span class="tree-marker ${markerCls}">${marker || "&nbsp;"}</span>`;
-      inner += `<span class="tree-title">${escapeHtml(s.title)}</span>`;
-      inner += `<span class="tree-count">(${doneLeaves}/${leaves.length})</span>`;
-      if (selected || isCurrent) {
-        inner += `<span class="tree-stat" data-time-id="${s.id}">${nodeTimeText(s)}</span>`;
-      }
-      html += `<div class="${rowCls}" data-node="${s.id}" data-select-node="${s.id}">${inner}</div>`;
-      if (expanded) {
-        html += `<div class="tree-children">${renderSubRows(s, ctx)}</div>`;
-      }
-    } else {
-      const marker = s.done ? "✓" : isFocus ? "●" : "○";
-      const markerCls = s.done ? "marker-done" : isFocus ? "marker-current" : "";
-      inner += `<span class="tree-marker ${markerCls}">${marker}</span>`;
-      inner += `<span class="tree-title">${escapeHtml(s.title)}</span>`;
-      if (selected || isFocus) {
-        inner += `<span class="tree-stat" data-time-id="${s.id}">${nodeTimeText(s)}</span>`;
-      }
-      html += `<div class="${rowCls}" data-node="${s.id}" data-select-node="${s.id}">${inner}</div>`;
+// 文件夹式先序可见树：返回带 depth 的扁平行列表；折叠的分组不输出后代
+function visibleTreeRows(root, ctx) {
+  const rows = [];
+  const walk = (parent, depth) => {
+    const kids = sortKids(childrenOf(parent.id));
+    for (const s of kids) {
+      const container = isContainer(s);
+      rows.push({ node: s, depth, container });
+      if (container && expandedContainers.has(s.id)) walk(s, depth + 1);
     }
-  }
-  return html;
+  };
+  walk(root, 1);
+  return rows;
 }
 
-function renderDetailActionsHtml(root, node) {
+function renderTreeRow(s, depth, container, ctx) {
+  const isFocus = ctx.focusId === s.id;
+  const inFocusPath = ctx.focusPath.has(s.id);
+  const selected = ctx.selectedId === s.id;
+  let rowCls = "tree-row " + (container ? "group" : "leaf");
+  if (s.done) rowCls += " done";
+  if (selected) rowCls += " selected";
+  if (isFocus) rowCls += " focused";
+  if (inFocusPath && !isFocus) rowCls += " focus-path";
+  if (isLeafLocked(s)) rowCls += " locked";
+  const indentStyle = depth > 0 ? ` style="margin-left:${depth * 18}px"` : "";
+
+  let inner = "";
+  if (container) {
+    const leaves = leavesOf(s);
+    const doneLeaves = leaves.filter((l) => l.done).length;
+    const expanded = expandedContainers.has(s.id);
+    const isCurrent = isFocus || inFocusPath;
+    const marker = s.done ? "✓" : isCurrent ? "●" : "";
+    const markerCls = s.done ? "marker-done" : isCurrent ? "marker-current" : "";
+    inner += `<button class="fold-btn tree-fold ${expanded ? "" : "collapsed"}" data-sub-fold="${s.id}" aria-label="展开或折叠">▾</button>`;
+    inner += `<span class="tree-marker ${markerCls}">${marker || "&nbsp;"}</span>`;
+    inner += `<span class="tree-title">${escapeHtml(s.title)}</span>`;
+    inner += `<span class="tree-count">(${doneLeaves}/${leaves.length})</span>`;
+    if (selected || isCurrent) {
+      inner += `<span class="tree-stat" data-time-id="${s.id}">${nodeTimeText(s)}</span>`;
+    }
+  } else {
+    // 叶子保留折叠列占位，保证与同层文件夹的标记/标题对齐
+    inner += `<span class="tree-fold-spacer"></span>`;
+    const marker = s.done ? "✓" : isFocus ? "●" : "○";
+    const markerCls = s.done ? "marker-done" : isFocus ? "marker-current" : "";
+    inner += `<span class="tree-marker ${markerCls}">${marker}</span>`;
+    inner += `<span class="tree-title">${escapeHtml(s.title)}</span>`;
+    if (selected || isFocus) {
+      inner += `<span class="tree-stat" data-time-id="${s.id}">${nodeTimeText(s)}</span>`;
+    }
+  }
+  return `<div class="${rowCls}"${indentStyle} data-node="${s.id}" data-select-node="${s.id}">${inner}</div>`;
+}
+
+function renderDetailActionsHtml(root, node, includeRootActions) {
   if (root.done) return "";
   if (node === root) {
     const btns = [];
@@ -1365,6 +1369,10 @@ function renderDetailActionsHtml(root, node) {
       btns.push(`<button class="detail-btn pause" data-toggle-status="${root.id}">暂停</button>`);
     } else {
       btns.push(`<button class="detail-btn start" data-toggle-status="${root.id}">开始运行</button>`);
+    }
+    if (includeRootActions) {
+      btns.push(`<button class="detail-btn primary" data-complete="${root.id}">完成任务</button>`);
+      btns.push(`<button class="detail-btn danger" data-del="${root.id}">删除</button>`);
     }
     return `<div class="detail-actions">${btns.join("")}</div>`;
   }
@@ -1396,7 +1404,7 @@ function renderDetailActionsHtml(root, node) {
   return `<div class="detail-actions">${btns.join("")}</div>`;
 }
 
-function renderDetailPanelHtml(root, node) {
+function renderDetailPanelHtml(root, node, opts) {
   const isRoot = node === root;
   const container = !isRoot && isContainer(node);
   const tag = isRoot ? "任务" : container ? "分组" : "子任务";
@@ -1428,7 +1436,7 @@ function renderDetailPanelHtml(root, node) {
     lines.push(`完成奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}`);
   }
 
-  const actions = renderDetailActionsHtml(root, node);
+  const actions = renderDetailActionsHtml(root, node, !!(opts && opts.rootActions));
   return `<div class="goal-detail">
     <div class="detail-title">${escapeHtml(node.title)}</div>
     <div class="detail-stats">${lines.map((l) => `<div class="detail-stat-line">${l}</div>`).join("")}</div>
@@ -1436,12 +1444,10 @@ function renderDetailPanelHtml(root, node) {
   </div>`;
 }
 
-function renderSubAddBar(root, selectedNode) {
-  if (root.done || root.status !== "active") return "";
-  const target = selectedNode !== root && isContainer(selectedNode) ? selectedNode : root;
+function subAddBarHtml(root, targetTitle, parentId) {
   const min = clamp(Number(state.settings.subtaskMinMinutes) || 10, 1, 999);
-  return `<div class="sub-add-bar">
-    <div class="sub-add-label">正在向「${escapeHtml(target.title)}」添加子任务</div>
+  return `<div class="sub-add-bar" data-add-parent="${parentId || ""}">
+    <div class="sub-add-label">正在向「${escapeHtml(targetTitle)}」添加子任务</div>
     <div class="sub-add-row">
       <input class="sub-add-input" data-add-input="${root.id}" type="text" maxlength="60" placeholder="子任务标题…" autocomplete="off">
       <input class="sub-add-min" data-add-min="${root.id}" type="number" min="1" max="999" step="1" value="${min}" title="新子任务最少运行分钟" aria-label="最少运行分钟">
@@ -1451,15 +1457,22 @@ function renderSubAddBar(root, selectedNode) {
   </div>`;
 }
 
+function renderSubAddBar(root, selectedNode) {
+  if (root.done || root.status !== "active") return "";
+  const parentNode = selectedNode !== root && isContainer(selectedNode) ? selectedNode : null;
+  const target = parentNode || root;
+  return subAddBarHtml(root, target.title, parentNode ? parentNode.id : "");
+}
+
 function renderGoalCard(g) {
   let selId = selectedNodeByRoot.get(g.id) || "";
-  let selNode = g;
+  let selNode = null;
   if (selId) {
     const n = findGoal(selId);
-    if (!n || n === g || rootOf(n) !== g) {
+    if (!n || rootOf(n) !== g) {
       selId = "";
       selectedNodeByRoot.delete(g.id);
-      selNode = g;
+      selNode = null;
     } else {
       selNode = n;
     }
@@ -1479,12 +1492,13 @@ function renderGoalCard(g) {
   };
 
   const noteHtml = g.note ? `<div class="goal-note-text">${escapeHtml(g.note)}</div>` : "";
-  const rootSelected = selId === "";
+  const rootSelected = selId === g.id;
   let rootCls = "tree-row root" + (rootSelected ? " selected" : "") + (g.done ? " done" : "");
   if (isActive) rootCls += " running";
   if (isPaused) rootCls += " paused";
   let rootInner = "";
-  if (hasSubs) {
+  const showRootFold = hasSubs || isActive;
+  if (showRootFold) {
     rootInner += `<button class="fold-btn tree-fold ${collapsed ? "collapsed" : ""}" data-fold="${g.id}" aria-label="展开或折叠">▾</button>`;
   } else {
     rootInner += `<span class="tree-fold-spacer"></span>`;
@@ -1495,11 +1509,15 @@ function renderGoalCard(g) {
   rootInner += `<span class="tree-title">${escapeHtml(g.title)}</span>`;
   if (hasSubs) rootInner += `<span class="tree-count">(${doneLeaves}/${leaves.length})</span>`;
 
-  const childrenHtml = hasSubs && !collapsed
-    ? `<div class="tree-children root-children">${renderSubRows(g, ctx)}</div>`
+  const treeRows = !collapsed ? visibleTreeRows(g, ctx) : [];
+  const childrenHtml = treeRows.length
+    ? treeRows.map((r) => renderTreeRow(r.node, r.depth, r.container, ctx)).join("")
     : "";
-  const addBar = renderSubAddBar(g, selNode);
-  const detail = renderDetailPanelHtml(g, selNode);
+  const emptyFolderHtml = !collapsed && !hasSubs && isActive
+    ? '<div class="tree-empty">添加任务后开始累计奖励</div>'
+    : "";
+  const addBar = renderSubAddBar(g, selNode || g);
+  const detail = selNode ? renderDetailPanelHtml(g, selNode) : "";
   const footer = g.done ? "" : `<div class="goal-footer">
     <button class="btn ${isActive ? "primary" : "ghost"}" data-complete="${g.id}">完成任务</button>
     <button class="btn danger" data-del="${g.id}">删除</button>
@@ -1510,6 +1528,7 @@ function renderGoalCard(g) {
     <div class="goal-tree">
       <div class="${rootCls}" data-node="${g.id}" data-select-root="${g.id}">${rootInner}</div>
       ${childrenHtml}
+      ${emptyFolderHtml}
     </div>
     ${addBar}
     ${detail}
@@ -1517,14 +1536,103 @@ function renderGoalCard(g) {
   </div>`;
 }
 
+function renderHomeTaskTree(unfinished, activeRootTask, focusLeaf) {
+  const listEl = document.getElementById("homeGoalList");
+  const addEl = document.getElementById("homeSubAddBar");
+  const detailEl = document.getElementById("homeDetailPanel");
+
+  let sel = null;
+  let selRoot = null;
+  if (homeSelectedId) {
+    const n = findGoal(homeSelectedId);
+    const r = n ? rootOf(n) : null;
+    if (!n || !r || r.done) {
+      homeSelectedId = null;
+    } else {
+      sel = n;
+      selRoot = r;
+    }
+  }
+
+  const ctx = {
+    focusId: focusLeaf ? focusLeaf.id : null,
+    focusPath: new Set(focusLeaf ? ancestorsOf(focusLeaf.id).map((a) => a.id) : []),
+    selectedId: homeSelectedId || "",
+  };
+
+  if (listEl) {
+    listEl.innerHTML = unfinished.length
+      ? unfinished.map((g) => {
+        const isActive = g.status === "active";
+        const hasSubs = childrenOf(g.id).length > 0;
+        const leaves = hasSubs ? leavesOf(g) : [];
+        const doneLeaves = leaves.filter((l) => l.done).length;
+        const collapsed = collapsedGoals.has(g.id);
+        const selected = homeSelectedId === g.id;
+        let rootCls = "tree-row root" + (selected ? " selected" : "") + (isActive ? " running" : " paused");
+        let rootInner = "";
+        const showRootFold = hasSubs || isActive;
+        if (showRootFold) {
+          rootInner += `<button class="fold-btn tree-fold ${collapsed ? "collapsed" : ""}" data-fold="${g.id}" aria-label="展开或折叠">▾</button>`;
+        } else {
+          rootInner += `<span class="tree-fold-spacer"></span>`;
+        }
+        const marker = isActive ? "●" : "";
+        rootInner += `<span class="tree-marker ${isActive ? "marker-current" : ""}">${marker || "&nbsp;"}</span>`;
+        rootInner += `<span class="tree-title">${escapeHtml(g.title)}</span>`;
+        if (hasSubs) rootInner += `<span class="tree-count">(${doneLeaves}/${leaves.length})</span>`;
+
+        const rows = !collapsed ? visibleTreeRows(g, ctx) : [];
+        const rowsHtml = rows.map((r) => renderTreeRow(r.node, r.depth, r.container, ctx)).join("");
+        const emptyFolder = !collapsed && !hasSubs && isActive
+          ? '<div class="tree-empty">添加任务后开始累计奖励</div>'
+          : "";
+        return `<div class="home-root-block">
+          <div class="${rootCls}" data-node="${g.id}" data-select-root="${g.id}">${rootInner}</div>
+          ${rowsHtml}
+          ${emptyFolder}
+        </div>`;
+      }).join("")
+      : '<div class="empty">暂无未完成任务，点下方「新建顶层任务」添加</div>';
+  }
+
+  if (addEl) {
+    let targetRoot = null;
+    let parentNode = null;
+    if (sel) {
+      targetRoot = selRoot;
+      if (sel !== targetRoot && isContainer(sel)) parentNode = sel;
+    } else {
+      targetRoot = activeRootTask;
+    }
+    if (targetRoot && !targetRoot.done && targetRoot.status === "active") {
+      addEl.innerHTML = subAddBarHtml(
+        targetRoot,
+        parentNode ? parentNode.title : targetRoot.title,
+        parentNode ? parentNode.id : ""
+      );
+    } else if (sel && targetRoot && targetRoot.status !== "active") {
+      addEl.innerHTML = '<div class="home-paused-hint">先开始运行任务后可添加子任务</div>';
+    } else {
+      addEl.innerHTML = "";
+    }
+  }
+
+  if (detailEl) {
+    detailEl.innerHTML = sel && selRoot
+      ? renderDetailPanelHtml(selRoot, sel, { rootActions: true })
+      : "";
+  }
+}
+
 function renderGoals() {
-  const homeList = document.getElementById("homeGoalList");
   const activeList = document.getElementById("activeList");
   const pausedList = document.getElementById("pausedList");
   const doneList = document.getElementById("doneList");
   const tops = state.goals.filter((g) => !g.parentId);
-  const active = sortGoals(tops.filter((g) => !g.done && g.status === "active"), false);
-  const paused = sortGoals(tops.filter((g) => !g.done && g.status !== "active"), false);
+  const unfinished = sortGoals(tops.filter((g) => !g.done), false);
+  const active = unfinished.filter((g) => g.status === "active");
+  const paused = unfinished.filter((g) => g.status !== "active");
   const done = sortGoals(tops.filter((g) => g.done), true);
 
   // 聚焦路径自动展开（仅在焦点叶子变化时触发，之后允许手动折叠）
@@ -1535,12 +1643,7 @@ function renderGoals() {
     expandAncestors(fl.id);
   }
 
-  if (homeList) {
-    const homeItems = active.concat(paused);
-    homeList.innerHTML = homeItems.length
-      ? homeItems.map((g) => renderGoalCard(g)).join("")
-      : '<div class="empty">暂无未完成任务，去「任务管理」添加</div>';
-  }
+  renderHomeTaskTree(unfinished, ar, fl);
   if (activeList) {
     activeList.innerHTML = active.length
       ? active.map((g) => renderGoalCard(g)).join("")
@@ -1656,14 +1759,12 @@ function renderAll() {
 
 // ---------- 任务操作 ----------
 
-function addGoal() {
-  const input = document.getElementById("newGoalInput");
-  const noteInput = document.getElementById("newGoalNote");
-  const title = input.value.trim();
-  const note = noteInput ? noteInput.value.trim() : "";
+function createGoal(title, note) {
+  title = String(title || "").trim();
+  note = String(note || "").trim();
   if (!title) {
     showToast("请输入任务标题");
-    return;
+    return null;
   }
   const hasActive = state.goals.some(
     (g) => !g.parentId && !g.done && g.status === "active");
@@ -1679,13 +1780,26 @@ function addGoal() {
     reward: Object.assign({}, CFG.topReward),
   };
   state.goals.push(root);
-  selectedNodeByRoot.set(root.id, "");
-  input.value = "";
-  if (noteInput) noteInput.value = "";
-  input.blur();
   persist();
   renderAll();
   showToast(hasActive ? "已创建任务（已暂停，点「开始运行」）" : "已创建任务");
+  return root;
+}
+
+function addGoal() {
+  const input = document.getElementById("newGoalInput");
+  const noteInput = document.getElementById("newGoalNote");
+  const root = createGoal(input.value, noteInput ? noteInput.value : "");
+  if (!root) return;
+  input.value = "";
+  if (noteInput) noteInput.value = "";
+  input.blur();
+}
+
+function addQuickGoal() {
+  const title = prompt("任务标题：", "");
+  if (title === null) return;
+  createGoal(title, "");
 }
 
 function focusLeaf(id) {
@@ -1701,7 +1815,6 @@ function focusLeaf(id) {
   state.goals.forEach((x) => {
     if (!x.parentId && !x.done && x.id !== root.id && x.status === "active") x.status = "paused";
   });
-  selectedNodeByRoot.set(root.id, leaf.id);
   persist();
   renderAll();
   showToast(`已聚焦「${leaf.title}」`);
@@ -1729,10 +1842,23 @@ function addSubtask(rootId, sourceEl) {
   minutes = clamp(minutes, 1, 999);
   state.settings.subtaskMinMinutes = minutes;
 
-  const selId = selectedNodeByRoot.get(root.id) || "";
-  let parent = selId ? findGoal(selId) : null;
-  if (parent && (rootOf(parent) !== root || !isContainer(parent))) parent = null;
-  const parentId = parent ? parent.id : null;
+  let parentId = null;
+  const hasParentAttr = !!(bar && bar.dataset &&
+    Object.prototype.hasOwnProperty.call(bar.dataset, "addParent"));
+  if (hasParentAttr) {
+    parentId = bar.dataset.addParent || null;
+    if (parentId) {
+      const parent = findGoal(parentId);
+      if (!parent || parent === root || rootOf(parent) !== root || !isContainer(parent)) {
+        parentId = null;
+      }
+    }
+  } else {
+    const selId = selectedNodeByRoot.get(root.id) || "";
+    let parent = selId ? findGoal(selId) : null;
+    if (parent && (parent === root || rootOf(parent) !== root || !isContainer(parent))) parent = null;
+    parentId = parent ? parent.id : null;
+  }
   const siblingParentId = parentId || root.id;
   const existing = new Set(childrenOf(siblingParentId).map((s) => s.title.trim()));
   if (existing.has(title)) {
@@ -1785,7 +1911,6 @@ function addSubtask(rootId, sourceEl) {
 
   if (parentId) expandedContainers.add(parentId);
   else collapsedGoals.delete(root.id);
-  selectedNodeByRoot.set(root.id, sub.id);
   expandAncestors(sub.id);
   syncRootFocus(root);
   lastFocusLeafId = null;
@@ -1900,8 +2025,9 @@ function deleteGoal(id) {
     selectedNodeByRoot.delete(i);
   });
   selectedNodeByRoot.forEach((sel, rid) => {
-    if (ids.has(sel)) selectedNodeByRoot.set(rid, "");
+    if (ids.has(sel)) selectedNodeByRoot.delete(rid);
   });
+  if (homeSelectedId && ids.has(homeSelectedId)) homeSelectedId = null;
   if (parentRoot) syncRootFocus(parentRoot);
   lastFocusLeafId = null;
   persist();
@@ -1915,6 +2041,8 @@ function bindEvents() {
   document.getElementById("newGoalInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") addGoal();
   });
+  const homeAddTaskBtn = document.getElementById("homeAddTaskBtn");
+  if (homeAddTaskBtn) homeAddTaskBtn.addEventListener("click", addQuickGoal);
 
   document.getElementById("openDouyinBtn").addEventListener("click", () => {
     if (!(window.TaskLootAndroid && typeof window.TaskLootAndroid.openBrowser === "function")) {
@@ -1929,6 +2057,7 @@ function bindEvents() {
   });
 
   const onGoalListClick = (e) => {
+    const isHome = !!(e.currentTarget && e.currentTarget.id === "homeTaskPanel");
     const foldEl = e.target.closest("[data-fold], [data-sub-fold]");
     if (foldEl) {
       if (foldEl.dataset.fold) {
@@ -1946,14 +2075,27 @@ function bindEvents() {
       const node = findGoal(selectNodeEl.dataset.selectNode);
       const root = node ? rootOf(node) : null;
       if (root) {
-        selectedNodeByRoot.set(root.id, node.id);
+        if (isHome) {
+          homeSelectedId = homeSelectedId === node.id ? null : node.id;
+        } else if (selectedNodeByRoot.get(root.id) === node.id) {
+          selectedNodeByRoot.delete(root.id);
+        } else {
+          selectedNodeByRoot.set(root.id, node.id);
+        }
         renderGoals();
       }
       return;
     }
     const selectRootEl = e.target.closest("[data-select-root]");
     if (selectRootEl) {
-      selectedNodeByRoot.set(selectRootEl.dataset.selectRoot, "");
+      const rootId = selectRootEl.dataset.selectRoot;
+      if (isHome) {
+        homeSelectedId = homeSelectedId === rootId ? null : rootId;
+      } else if (selectedNodeByRoot.get(rootId) === rootId) {
+        selectedNodeByRoot.delete(rootId);
+      } else {
+        selectedNodeByRoot.set(rootId, rootId);
+      }
       renderGoals();
       return;
     }
@@ -1987,7 +2129,7 @@ function bindEvents() {
     if (setMin) setMin.value = v;
     persist();
   };
-  ["homeGoalList", "activeList", "pausedList", "doneList"].forEach((id) => {
+  ["homeTaskPanel", "activeList", "pausedList", "doneList"].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.addEventListener("click", onGoalListClick);
@@ -2090,6 +2232,7 @@ function bindEvents() {
       const raw = JSON.parse(document.getElementById("ioText").value);
       state = normalizeState(raw);
       selectedNodeByRoot.clear();
+      homeSelectedId = null;
       ensureDaily();
       persist();
       renderAll();
@@ -2114,6 +2257,7 @@ function bindEvents() {
     collapsedGoals.clear();
     expandedContainers.clear();
     selectedNodeByRoot.clear();
+    homeSelectedId = null;
     lastFocusLeafId = null;
     persist();
     closeSlot();

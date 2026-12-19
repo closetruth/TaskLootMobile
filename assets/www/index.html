@@ -35,7 +35,12 @@
 
       <div class="hint goals-hint">子任务需全部完成才能完成父任务；完成任意任务/子任务都会触发老虎机判定，转出「点」才会加滑动额度。</div>
       <div class="section-title">任务</div>
-      <div id="homeGoalList" class="goal-list"></div>
+      <div class="task-panel" id="homeTaskPanel">
+        <div id="homeGoalList" class="home-tree-list"></div>
+        <div id="homeSubAddBar"></div>
+        <div id="homeDetailPanel"></div>
+        <button id="homeAddTaskBtn" class="task-add-btn">新建顶层任务</button>
+      </div>
 
       <div class="section-title">最近开奖</div>
       <div id="historyList" class="history-list"></div>

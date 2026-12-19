@@ -266,6 +266,30 @@ main { padding: 6px 16px 16px; }
 .create-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 .create-actions .btn { padding: 8px 14px; font-size: 12px; border-radius: 10px; }
 
+.task-add-btn {
+  display: block; width: 100%; margin-top: 10px; padding: 10px 12px;
+  background: #252833; border: 1px solid #404558; color: #b8c8e8;
+  border-radius: 10px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.task-add-btn:active { background: #303448; transform: scale(.99); }
+
+/* 首页：所有顶层任务都在同一个「任务」文件夹面板中 */
+.task-panel {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  padding: 8px 10px 10px;
+}
+.home-root-block + .home-root-block {
+  margin-top: 2px; padding-top: 2px;
+}
+.home-root-block .tree-row.root { padding-left: 4px; }
+#homeSubAddBar:empty, #homeDetailPanel:empty { display: none; }
+.home-paused-hint {
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+  font-size: 11px; color: #8b93a7;
+}
+.task-panel .empty { margin: 4px 0; }
+.task-panel .goal-detail { margin-top: 8px; }
+
 .goal-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
 .goal-card.paused { opacity: .78; }
 .goal-card.done { opacity: .6; }
@@ -297,9 +321,7 @@ main { padding: 6px 16px 16px; }
 .tree-count { flex: 0 0 auto; font-size: 11px; color: var(--muted); font-weight: 500; }
 .tree-stat { flex: 0 0 auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tree-row.locked .tree-stat { color: #c89a54; }
-.tree-children { margin-left: 16px; padding-left: 2px; border-left: 1px solid rgba(255,255,255,.05); display: flex; flex-direction: column; gap: 1px; }
-.tree-children.root-children { margin-left: 12px; border-left: none; padding-left: 0; }
-.tree-empty { font-size: 11px; color: #626a7e; padding: 4px 6px 4px 34px; }
+.tree-empty { font-size: 11px; color: #626a7e; padding: 4px 6px 4px 58px; }
 
 .sub-add-bar { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .sub-add-label { font-size: 11px; color: #9aa0b4; margin: 0 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
