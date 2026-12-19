@@ -29,6 +29,8 @@ let homeSelectedId = null; // 首页统一任务树当前选中的节点（仅�
 let lastFocusLeafId = null;
 let lastTickAt = Date.now();
 let lastTimerPersistAt = 0;
+let timerSuspended = false;
+let foregroundRefreshSeq = 0;
 let slotState = null;
 let rafId = null;
 
@@ -1675,7 +1677,7 @@ function tickActiveTimer() {
   const now = Date.now();
   const dt = Math.min(3, Math.max(0, (now - lastTickAt) / 1000));
   lastTickAt = now;
-  if (!state || document.visibilityState !== "visible") return;
+  if (!state || timerSuspended || document.visibilityState !== "visible") return;
   const leaf = currentFocusLeaf();
   if (!leaf) return;
   const before = Number(leaf.activeSec) || 0;
@@ -2202,22 +2204,46 @@ function bindEvents() {
     lastTickAt = Date.now();
     if (document.visibilityState === "visible") {
       syncPending();
-    } else if (state) {
-      persist();
+    } else {
+      timerSuspended = true;
+      if (state) persist();
     }
   });
 }
 
-// 从内置浏览器返回首页时，由 Android onResume 主动调用：刷新被扣减后的额度
-window.__tasklootRefresh = async function () {
-  if (!state) return;
+// App 回到前台：拉取原生后台计时后的完整状态，再交回 WebView JS 计时
+window.__tasklootOnForeground = async function () {
+  timerSuspended = true;
+  foregroundRefreshSeq++;
+  const seq = foregroundRefreshSeq;
+  lastTickAt = Date.now();
   try {
     const raw = await apiGetState();
-    state.pendingCredits = Math.max(0, parseInt(raw.pendingCredits, 10) || 0);
-    renderHeader();
+    if (seq !== foregroundRefreshSeq) return;
+    state = normalizeState(raw);
+    ensureDaily();
+    renderAll();
   } catch (e) {
-    // 静默
+    console.error("foreground refresh failed", e);
   }
+  if (seq === foregroundRefreshSeq) {
+    lastTickAt = Date.now();
+    timerSuspended = false;
+  }
+  if (window.TaskLootAndroid && typeof window.TaskLootAndroid.setUiForeground === "function") {
+    try { window.TaskLootAndroid.setUiForeground(true); } catch (e) {}
+  }
+};
+
+// App 退到后台：先落盘，再由原生前台服务接管亮屏计时
+window.__tasklootOnBackground = function () {
+  timerSuspended = true;
+  if (state) persist();
+};
+
+// 兼容旧调用入口
+window.__tasklootRefresh = function () {
+  return window.__tasklootOnForeground();
 };
 
 // ---------- 启动 ----------
@@ -2237,6 +2263,9 @@ async function init() {
   renderAll();
   setInterval(syncPending, 3000);
   setInterval(tickActiveTimer, 1000);
+  if (window.TaskLootAndroid && typeof window.TaskLootAndroid.setUiForeground === "function") {
+    try { window.TaskLootAndroid.setUiForeground(true); } catch (e) {}
+  }
 }
 
 init();

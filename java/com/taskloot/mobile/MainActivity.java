@@ -42,6 +42,13 @@ public class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                view.post(() -> view.evaluateJavascript(
+                        "window.__tasklootOnForeground && window.__tasklootOnForeground()", null));
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String scheme = uri.getScheme();
@@ -138,6 +145,11 @@ public class MainActivity extends Activity {
 
     private final class AppBridge {
         @JavascriptInterface
+        public void setUiForeground(final boolean visible) {
+            BridgeService.setUiForeground(visible);
+        }
+
+        @JavascriptInterface
         public void openBrowser() {
             runOnUiThread(() -> {
                 try {
@@ -154,10 +166,21 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        BridgeService.setUiForeground(true);
         if (webView != null) {
             webView.post(() -> webView.evaluateJavascript(
-                    "window.__tasklootRefresh && window.__tasklootRefresh()", null));
+                    "window.__tasklootOnForeground && window.__tasklootOnForeground()", null));
         }
+    }
+
+    @Override
+    protected void onPause() {
+        BridgeService.setUiForeground(false);
+        if (webView != null) {
+            webView.post(() -> webView.evaluateJavascript(
+                    "window.__tasklootOnBackground && window.__tasklootOnBackground()", null));
+        }
+        super.onPause();
     }
 
     @Override
