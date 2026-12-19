@@ -296,7 +296,7 @@ main { padding: 6px 16px 16px; }
 .goal-note-text { font-size: 11px; color: var(--muted); line-height: 1.5; margin: 0 4px 7px; white-space: pre-wrap; word-break: break-word; }
 .goal-tree { display: flex; flex-direction: column; gap: 1px; }
 .tree-row {
-  display: flex; align-items: center; gap: 5px; min-height: 38px; padding: 4px 6px;
+  display: flex; align-items: center; gap: 3px; min-height: 38px; padding: 4px 6px;
   border: 2px solid transparent; border-radius: 7px; cursor: pointer;
   background: transparent; user-select: none;
 }
@@ -305,14 +305,16 @@ main { padding: 6px 16px 16px; }
 .tree-row.root { min-height: 40px; }
 .tree-row.root.running .tree-title { font-weight: 800; color: #fff; }
 .tree-row.root.paused .tree-title { color: #f0f2f8; }
+.tree-lead {
+  flex: 0 0 22px; width: 22px; display: flex; align-items: center; justify-content: center;
+}
 .tree-fold {
   border: none; background: transparent; color: #b8c0d4; cursor: pointer;
-  width: 28px; height: 28px; padding: 0; flex: 0 0 auto;
-  font-size: 13px; line-height: 1; transition: transform .15s ease;
+  width: 22px; height: 28px; padding: 0; flex: 0 0 auto;
+  font-size: 12px; line-height: 1; transition: transform .15s ease;
 }
 .tree-fold.collapsed { transform: rotate(-90deg); }
-.tree-fold-spacer { width: 28px; flex: 0 0 auto; }
-.tree-marker { flex: 0 0 auto; width: 14px; text-align: center; font-size: 12px; font-weight: 700; color: #c0c8dc; }
+.tree-marker { flex: 0 0 auto; width: 12px; text-align: center; font-size: 12px; font-weight: 700; color: #c0c8dc; }
 .tree-marker.marker-current { color: #9ec5ff; }
 .tree-marker.marker-done { color: #c0c8dc; }
 .tree-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: #f2f4f8; overflow-wrap: anywhere; }
@@ -321,7 +323,7 @@ main { padding: 6px 16px 16px; }
 .tree-count { flex: 0 0 auto; font-size: 11px; color: var(--muted); font-weight: 500; }
 .tree-stat { flex: 0 0 auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tree-row.locked .tree-stat { color: #c89a54; }
-.tree-empty { font-size: 11px; color: #626a7e; padding: 4px 6px 4px 58px; }
+.tree-empty { font-size: 11px; color: #626a7e; padding: 4px 6px 4px 44px; }
 
 .sub-add-bar { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .sub-add-label { font-size: 11px; color: #9aa0b4; margin: 0 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

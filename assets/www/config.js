@@ -1,26 +1,22 @@
 // 可调概率与奖励配置
 window.TASKLOOT_CONFIG = {
-  // 完成一次任务/子任务后触发老虎机的概率；连续未触发达到 pityLimit 次时必触发
-  // 默认 50% 概率，4 次内保底（pityLimit = 4）
-  defaultTriggerChance: 0.5,
-  defaultPityLimit: 4,
-
   // 完成任务时的基础奖励（金币/钻石）
   topReward: { gold: 1.0, diamond: 0.2 },
   subtaskReward: { gold: 0.5, diamond: 0.1 },
 
-  // 老虎机结果概率表（合计 = 1.0）
-  // 三同合计 10%：金 1.0% / 钻 0.1% / 点 8.9%
-  // 两同微奖合计 50%：金 3.0% / 钻 1.0% / 点 46.0%
-  // 空转 40%（三轴各不相同）
+  // 老虎机结果概率表（合计 = 1.0，取自桌面版三条虚拟带的金/钻/点结果；
+  // 桌面第 4 个符号 ♪ 的结果在这里归入空转）
+  // 三同：金 0.558092% / 钻 0.012684% / 点 7.451801%（合计 8.022577%）
+  // 两同：金 9.453746% / 钻 0.805429% / 点 33.929477%（合计 44.188652%）
+  // 空转 47.788771%
   slotWeights: [
-    ["coin_triple", 0.010],
-    ["diamond_triple", 0.001],
-    ["point_triple", 0.089],
-    ["coin_pair", 0.030],
-    ["diamond_pair", 0.010],
-    ["point_pair", 0.460],
-    ["blank", 0.400],
+    ["coin_triple", 0.005580923389142567],
+    ["diamond_triple", 0.00012683916793505834],
+    ["point_triple", 0.0745180111618468],
+    ["coin_pair", 0.09453745983426348],
+    ["diamond_pair", 0.008054287163876205],
+    ["point_pair", 0.33929477422628107],
+    ["blank", 0.4778877050566548],
   ],
 
   // 三同金：基础金币 × [min, max]
@@ -30,9 +26,12 @@ window.TASKLOOT_CONFIG = {
   // 两同微奖倍率
   coinPairMult: 0.2,
   diamondPairMult: 0.05,
-  // 两同点固定 +1；三同点发放 Zipf(alpha=2, 1..pointTripleMax) 次滑动额度
-  pointTripleAlpha: 2.0,
+  // 点：桌面版 Zipf(alpha=0.9)；三同 5..20，两同 1..10
+  pointAlpha: 0.9,
+  pointTripleMin: 5,
   pointTripleMax: 20,
+  pointPairMin: 1,
+  pointPairMax: 10,
   // 基础货币为 0 时的兜底基准
   fallbackBase: 1.0,
 

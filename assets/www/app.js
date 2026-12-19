@@ -85,10 +85,8 @@ function defaultState() {
     version: 1,
     goals: [],
     inventory: { gold: 0, diamond: 0 },
-    slot: { pity: 0, history: [] },
+    slot: { history: [] },
     settings: {
-      triggerChance: CFG.defaultTriggerChance,
-      pityLimit: CFG.defaultPityLimit,
       allowViaPoll: false,
       soundEnabled: true,
       soundVolume: 0.8,
@@ -213,20 +211,13 @@ function normalizeState(raw) {
 
   const slot = raw.slot && typeof raw.slot === "object" ? raw.slot : {};
   s.slot = {
-    pity: Math.max(0, parseInt(slot.pity, 10) || 0),
     history: Array.isArray(slot.history) ? slot.history.slice(0, 50) : [],
   };
 
   const set = raw.settings && typeof raw.settings === "object" ? raw.settings : {};
-  let chance = Number(set.triggerChance);
-  if (!Number.isFinite(chance)) chance = CFG.defaultTriggerChance;
-  let pityLimit = parseInt(set.pityLimit, 10);
-  if (!Number.isFinite(pityLimit)) pityLimit = CFG.defaultPityLimit;
   let soundVolume = Number(set.soundVolume);
   if (!Number.isFinite(soundVolume)) soundVolume = 0.8;
   s.settings = {
-    triggerChance: clamp(chance, 0.05, 1),
-    pityLimit: clamp(pityLimit, 2, 10),
     allowViaPoll: !!set.allowViaPoll,
     soundEnabled: set.soundEnabled !== false,
     soundVolume: clamp(soundVolume, 0, 1),
@@ -365,25 +356,24 @@ function symbolsFor(outcome) {
   }
 }
 
-function drawZipf() {
-  const max = CFG.pointTripleMax;
-  const alpha = CFG.pointTripleAlpha;
+function drawZipf(min, max) {
+  const alpha = Number(CFG.pointAlpha) || 0.9;
   const weights = [];
   let total = 0;
-  for (let k = 1; k <= max; k++) {
+  for (let k = min; k <= max; k++) {
     const w = Math.pow(k, -alpha);
     weights.push(w);
     total += w;
   }
   let r = Math.random() * total;
-  for (let k = 1; k <= max; k++) {
-    if (r < weights[k - 1]) return k;
-    r -= weights[k - 1];
+  for (let k = min; k <= max; k++) {
+    if (r < weights[k - min]) return k;
+    r -= weights[k - min];
   }
-  return 1;
+  return min;
 }
 
-function settleSpin(g, base, forced) {
+function settleSpin(g, base) {
   const outcome = drawOutcome();
   const symbols = symbolsFor(outcome);
   const prizes = { gold: 0, diamond: 0, credits: 0 };
@@ -398,7 +388,7 @@ function settleSpin(g, base, forced) {
         effBase(base.diamond) * randRange(CFG.diamondTripleRange[0], CFG.diamondTripleRange[1]), 4);
       break;
     case "point_triple":
-      prizes.credits = drawZipf();
+      prizes.credits = drawZipf(CFG.pointTripleMin, CFG.pointTripleMax);
       break;
     case "coin_pair":
       prizes.gold = round(effBase(base.gold) * CFG.coinPairMult, 4);
@@ -407,7 +397,7 @@ function settleSpin(g, base, forced) {
       prizes.diamond = round(effBase(base.diamond) * CFG.diamondPairMult, 4);
       break;
     case "point_pair":
-      prizes.credits = 1;
+      prizes.credits = drawZipf(CFG.pointPairMin, CFG.pointPairMax);
       break;
     default:
       break;
@@ -428,7 +418,6 @@ function settleSpin(g, base, forced) {
     goalTitle: g.title,
     outcome,
     symbols,
-    forced: !!forced,
     prizes: {
       gold: round(prizes.gold, 4),
       diamond: round(prizes.diamond, 4),
@@ -495,30 +484,12 @@ function completeGoal(id) {
   state.inventory.diamond = round(state.inventory.diamond + reward.diamond, 4);
   state.daily.completed += 1;
 
-  const settings = state.settings;
-  const pityBefore = state.slot.pity || 0;
-  const limit = settings.pityLimit;
-  const forced = pityBefore + 1 >= limit;
-  const triggered = forced || Math.random() < settings.triggerChance;
-
-  let entry = null;
-  if (triggered) {
-    state.slot.pity = 0;
-    entry = settleSpin(g, reward, forced);
-  } else {
-    state.slot.pity = pityBefore + 1;
-  }
+  // 与桌面版一致：每次完成任务/子任务/分组都弹出老虎机
+  const entry = settleSpin(g, reward);
 
   persist();
   renderAll();
-
-  if (entry) {
-    openSlot(entry);
-  } else {
-    const left = Math.max(1, limit - state.slot.pity);
-    const moved = g.parentId ? "" : " · 已移入「已完成」";
-    showToast(`「${g.title}」完成 · 金币+${fmt(reward.gold)} 钻石+${fmt(reward.diamond)}${moved} · 未触发老虎机（再 ${left} 次内必出）`);
-  }
+  openSlot(entry);
 }
 
 function describeEntry(entry) {
@@ -535,7 +506,7 @@ function describeEntry(entry) {
     case "diamond_pair":
       return `两同钻！+${fmt(p.diamond)} 钻石`;
     case "point_pair":
-      return "两同点！获得 1 次滑动额度";
+      return `两同点！获得 ${p.credits} 次滑动额度`;
     case "blank":
       return "三个都不一样，空转…下次再来";
     default:
@@ -1008,8 +979,7 @@ function openSlot(entry) {
   const resultEl = document.getElementById("slotResult");
   const nearLabel = document.getElementById("nearMissLabel");
 
-  document.getElementById("slotSub").textContent =
-    "完成：" + entry.goalTitle + (entry.forced ? " · 保底触发" : "");
+  document.getElementById("slotSub").textContent = "完成：" + entry.goalTitle;
   resultEl.textContent = "转轮转动中…";
   resultEl.style.color = "#e7ebf5";
   nearLabel.classList.add("hidden");
@@ -1105,11 +1075,8 @@ function renderHeader() {
   document.getElementById("statGold").textContent = fmt(state.inventory.gold);
   document.getElementById("statDiamond").textContent = fmt(state.inventory.diamond);
 
-  const p = state.slot.pity || 0;
-  const limit = state.settings.pityLimit;
-  const left = Math.max(1, limit - p);
   document.getElementById("pityLine").textContent =
-    `老虎机保底：已连续 ${p} 次未触发，再 ${left} 次内必出`;
+    "完成任务必出老虎机 · 结果概率与奖励对齐桌面版";
 
   const openBtn = document.getElementById("openDouyinBtn");
   if (openBtn) {
@@ -1135,7 +1102,7 @@ function renderHistory() {
     return `<div class="history-item">
       <div class="history-sym">${syms}</div>
       <div class="history-main">
-        <div class="history-title">${escapeHtml(entry.goalTitle || "任务")}${entry.forced ? " · 保底" : ""}</div>
+        <div class="history-title">${escapeHtml(entry.goalTitle || "任务")}</div>
         <div class="history-desc">${escapeHtml(describeEntry(entry))}</div>
       </div>
       <div class="history-time">${hh}:${mm}</div>
@@ -1340,19 +1307,17 @@ function renderTreeRow(s, depth, container, ctx) {
     const isCurrent = isFocus || inFocusPath;
     const marker = s.done ? "✓" : isCurrent ? "●" : "";
     const markerCls = s.done ? "marker-done" : isCurrent ? "marker-current" : "";
-    inner += `<button class="fold-btn tree-fold ${expanded ? "" : "collapsed"}" data-sub-fold="${s.id}" aria-label="展开或折叠">▾</button>`;
-    inner += `<span class="tree-marker ${markerCls}">${marker || "&nbsp;"}</span>`;
+    inner += `<span class="tree-lead"><button class="fold-btn tree-fold ${expanded ? "" : "collapsed"}" data-sub-fold="${s.id}" aria-label="展开或折叠">▾</button></span>`;
+    if (marker) inner += `<span class="tree-marker ${markerCls}">${marker}</span>`;
     inner += `<span class="tree-title">${escapeHtml(s.title)}</span>`;
     inner += `<span class="tree-count">(${doneLeaves}/${leaves.length})</span>`;
     if (selected || isCurrent) {
       inner += `<span class="tree-stat" data-time-id="${s.id}">${nodeTimeText(s)}</span>`;
     }
   } else {
-    // 叶子保留折叠列占位，保证与同层文件夹的标记/标题对齐
-    inner += `<span class="tree-fold-spacer"></span>`;
     const marker = s.done ? "✓" : isFocus ? "●" : "○";
     const markerCls = s.done ? "marker-done" : isFocus ? "marker-current" : "";
-    inner += `<span class="tree-marker ${markerCls}">${marker}</span>`;
+    inner += `<span class="tree-lead"><span class="tree-marker ${markerCls}">${marker}</span></span>`;
     inner += `<span class="tree-title">${escapeHtml(s.title)}</span>`;
     if (selected || isFocus) {
       inner += `<span class="tree-stat" data-time-id="${s.id}">${nodeTimeText(s)}</span>`;
@@ -1499,13 +1464,14 @@ function renderGoalCard(g) {
   let rootInner = "";
   const showRootFold = hasSubs || isActive;
   if (showRootFold) {
-    rootInner += `<button class="fold-btn tree-fold ${collapsed ? "collapsed" : ""}" data-fold="${g.id}" aria-label="展开或折叠">▾</button>`;
+    rootInner += `<span class="tree-lead"><button class="fold-btn tree-fold ${collapsed ? "collapsed" : ""}" data-fold="${g.id}" aria-label="展开或折叠">▾</button></span>`;
   } else {
-    rootInner += `<span class="tree-fold-spacer"></span>`;
+    rootInner += `<span class="tree-lead"></span>`;
   }
   const rootMarker = g.done ? "✓" : isActive ? "●" : "";
-  const rootMarkerCls = g.done ? "marker-done" : isActive ? "marker-current" : "";
-  rootInner += `<span class="tree-marker ${rootMarkerCls}">${rootMarker || "&nbsp;"}</span>`;
+  if (rootMarker) {
+    rootInner += `<span class="tree-marker ${g.done ? "marker-done" : "marker-current"}">${rootMarker}</span>`;
+  }
   rootInner += `<span class="tree-title">${escapeHtml(g.title)}</span>`;
   if (hasSubs) rootInner += `<span class="tree-count">(${doneLeaves}/${leaves.length})</span>`;
 
@@ -1573,12 +1539,13 @@ function renderHomeTaskTree(unfinished, activeRootTask, focusLeaf) {
         let rootInner = "";
         const showRootFold = hasSubs || isActive;
         if (showRootFold) {
-          rootInner += `<button class="fold-btn tree-fold ${collapsed ? "collapsed" : ""}" data-fold="${g.id}" aria-label="展开或折叠">▾</button>`;
+          rootInner += `<span class="tree-lead"><button class="fold-btn tree-fold ${collapsed ? "collapsed" : ""}" data-fold="${g.id}" aria-label="展开或折叠">▾</button></span>`;
         } else {
-          rootInner += `<span class="tree-fold-spacer"></span>`;
+          rootInner += `<span class="tree-lead"></span>`;
         }
-        const marker = isActive ? "●" : "";
-        rootInner += `<span class="tree-marker ${isActive ? "marker-current" : ""}">${marker || "&nbsp;"}</span>`;
+        if (isActive) {
+          rootInner += `<span class="tree-marker marker-current">●</span>`;
+        }
         rootInner += `<span class="tree-title">${escapeHtml(g.title)}</span>`;
         if (hasSubs) rootInner += `<span class="tree-count">(${doneLeaves}/${leaves.length})</span>`;
 
@@ -1724,16 +1691,7 @@ function tickActiveTimer() {
   }
 }
 
-function updatePityHint() {
-  const pct = Math.round(state.settings.triggerChance * 100);
-  document.getElementById("setChanceVal").textContent = pct + "%";
-  document.getElementById("pityHint").textContent =
-    `当前：每次完成有 ${pct}% 概率弹老虎机；连续 ${state.settings.pityLimit} 次内必出一次。`;
-}
-
 function renderSettings() {
-  document.getElementById("setChance").value = Math.round(state.settings.triggerChance * 100);
-  document.getElementById("setPity").value = state.settings.pityLimit;
   const minMin = document.getElementById("setMinMin");
   if (minMin) minMin.value = state.settings.subtaskMinMinutes == null ? 10 : state.settings.subtaskMinMinutes;
   document.getElementById("setVia").checked = !!state.settings.allowViaPoll;
@@ -1741,7 +1699,6 @@ function renderSettings() {
   document.getElementById("setVolume").value = Math.round((state.settings.soundVolume == null ? 0.8 : state.settings.soundVolume) * 100);
   document.getElementById("setVolumeVal").textContent =
     Math.round((state.settings.soundVolume == null ? 0.8 : state.settings.soundVolume) * 100) + "%";
-  updatePityHint();
 }
 
 function renderAll() {
@@ -1754,7 +1711,6 @@ function renderAll() {
   renderHistory();
   renderGoals();
   if (activeTab === "settings") renderSettings();
-  updatePityHint();
 }
 
 // ---------- 任务操作 ----------
@@ -2157,29 +2113,6 @@ function bindEvents() {
         sec.classList.toggle("active", sec.id === "tab-" + activeTab));
       if (activeTab === "settings") renderSettings();
     });
-  });
-
-  const setChance = document.getElementById("setChance");
-  setChance.addEventListener("input", () => {
-    document.getElementById("setChanceVal").textContent = setChance.value + "%";
-  });
-  setChance.addEventListener("change", () => {
-    state.settings.triggerChance = Number(setChance.value) / 100;
-    updatePityHint();
-    renderHeader();
-    persist();
-  });
-
-  const setPity = document.getElementById("setPity");
-  setPity.addEventListener("change", () => {
-    let v = parseInt(setPity.value, 10);
-    if (!Number.isFinite(v)) v = CFG.defaultPityLimit;
-    v = clamp(v, 2, 10);
-    setPity.value = v;
-    state.settings.pityLimit = v;
-    updatePityHint();
-    renderHeader();
-    persist();
   });
 
   const setMinMin = document.getElementById("setMinMin");
