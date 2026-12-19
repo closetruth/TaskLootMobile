@@ -1536,9 +1536,10 @@ function renderGoals() {
   }
 
   if (homeList) {
-    homeList.innerHTML = active.length
-      ? active.map((g) => renderGoalCard(g)).join("")
-      : '<div class="empty">没有进行中的任务，去「任务管理」添加或开始任务</div>';
+    const homeItems = active.concat(paused);
+    homeList.innerHTML = homeItems.length
+      ? homeItems.map((g) => renderGoalCard(g)).join("")
+      : '<div class="empty">暂无未完成任务，去「任务管理」添加</div>';
   }
   if (activeList) {
     activeList.innerHTML = active.length
