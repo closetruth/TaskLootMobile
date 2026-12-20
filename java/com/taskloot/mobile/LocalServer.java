@@ -158,7 +158,7 @@ public final class LocalServer {
                     StringBuilder h = new StringBuilder();
                     if (origin != null) h.append("Access-Control-Allow-Origin: ").append(origin).append("\r\n");
                     h.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
-                    h.append("Access-Control-Allow-Headers: X-TaskLoot, Content-Type\r\n");
+                    h.append("Access-Control-Allow-Headers: X-TaskLoot, X-TaskLoot-Force, Content-Type\r\n");
                     if (origin != null) h.append("Vary: Origin\r\n");
                     send(out, 204, "text/plain", new byte[0], h.toString());
                 } else {
@@ -205,7 +205,8 @@ public final class LocalServer {
                 if ("POST".equals(method)) {
                     try {
                         String raw = new String(body, 0, read, StandardCharsets.UTF_8);
-                        store.saveState(raw);
+                        boolean force = "1".equals(headers.get("x-taskloot-force"));
+                        store.saveState(raw, force);
                         sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}", cors);
                     } catch (Exception e) {
                         sendText(out, 400, "application/json; charset=utf-8",

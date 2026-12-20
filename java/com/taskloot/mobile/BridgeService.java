@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
@@ -15,9 +17,12 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
+import org.json.JSONObject;
+
 /**
- * 前台服务：让本地 HTTP 桥接（127.0.0.1:8765）在 App 退到后台后继续运行，
- * 这样 Via 里的网页锁脚本还能继续轮询拿额度。
+ * 前台服务：本地 HTTP 桥接（127.0.0.1:8765）+ 唯一的亮屏计时器。
+ * 计时不依赖 WebView 是否可见：前台/后台/其他 App 均由这里用单调时钟累计，
+ * 息屏/亮屏通过系统广播精确切分时间区间。
  */
 public class BridgeService extends Service {
 
@@ -25,37 +30,51 @@ public class BridgeService extends Service {
     public static final int NOTIFICATION_ID = 1001;
 
     private static volatile boolean uiForeground = false;
+    private static volatile TickListener tickListener;
 
+    public interface TickListener {
+        void onTick(String json);
+    }
+
+    private final Object timerLock = new Object();
     private HandlerThread timerThread;
     private Handler timerHandler;
-    private long lastTickMs = 0L;
-    private boolean prevCanCount = false;
+    private StateStore store;
+    private boolean screenOn = false;
+    private long lastAccrualMs = 0L;
     private String lastTimerNotifText = null;
+    private BroadcastReceiver screenReceiver;
 
-    /** MainActivity 可见时由 WebView JS 计时；不可见时由前台服务接管亮屏计时。 */
+    /** 仅用于通知原生是否把 tick 推送给 MainActivity 的 WebView。 */
     public static void setUiForeground(boolean visible) {
         uiForeground = visible;
+    }
+
+    public static void setTickListener(TickListener listener) {
+        tickListener = listener;
     }
 
     private final Runnable timerRunnable = new Runnable() {
         @Override
         public void run() {
             long now = SystemClock.elapsedRealtime();
-            double dt = lastTickMs == 0L ? 0.0 : (now - lastTickMs) / 1000.0;
-            lastTickMs = now;
-
-            boolean screenOn = isScreenOn();
-            boolean canCount = screenOn && !uiForeground;
-            if (canCount && prevCanCount && dt > 0.0) {
-                double capped = Math.min(2.0, dt);
-                StateStore.TickResult res =
-                        StateStore.get(BridgeService.this).tickActiveTime(capped);
-                updateTimerNotification(res);
+            StateStore.TickResult res = null;
+            synchronized (timerLock) {
+                if (screenOn && now > lastAccrualMs) {
+                    long dtMs = now - lastAccrualMs;
+                    lastAccrualMs = now;
+                    if (dtMs > 0) {
+                        res = store.tickActiveTime(dtMs);
+                    }
+                }
             }
-            prevCanCount = canCount;
-
-            if (timerHandler != null) {
-                timerHandler.postDelayed(this, 1000L);
+            if (res != null) {
+                updateTimerNotification(res);
+                pushTickToUi(res);
+            }
+            Handler h = timerHandler;
+            if (h != null) {
+                h.postDelayed(this, 1000L);
             }
         }
     };
@@ -65,6 +84,31 @@ public class BridgeService extends Service {
         return pm != null && pm.isInteractive();
     }
 
+    private void settleOnScreenOff(long now) {
+        StateStore.TickResult res = null;
+        synchronized (timerLock) {
+            if (screenOn && now > lastAccrualMs) {
+                long dtMs = now - lastAccrualMs;
+                lastAccrualMs = now;
+                if (dtMs > 0) {
+                    res = store.tickActiveTime(dtMs);
+                }
+            }
+            screenOn = false;
+        }
+        if (res != null) {
+            pushTickToUi(res);
+        }
+        setNotificationText("熄屏暂停 · 等待亮屏计时");
+    }
+
+    private void onScreenOn(long now) {
+        synchronized (timerLock) {
+            lastAccrualMs = now;
+            screenOn = true;
+        }
+    }
+
     private void updateTimerNotification(StateStore.TickResult res) {
         String text;
         if (res.hasActive) {
@@ -72,7 +116,11 @@ public class BridgeService extends Service {
         } else {
             text = getString(R.string.notif_text);
         }
-        if (text.equals(lastTimerNotifText)) return;
+        setNotificationText(text);
+    }
+
+    private void setNotificationText(String text) {
+        if (text == null || text.equals(lastTimerNotifText)) return;
         lastTimerNotifText = text;
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) {
@@ -80,9 +128,27 @@ public class BridgeService extends Service {
         }
     }
 
+    private void pushTickToUi(StateStore.TickResult res) {
+        if (!uiForeground || res == null || !res.hasActive) return;
+        TickListener l = tickListener;
+        if (l == null) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("active", true);
+            o.put("id", res.goalId);
+            o.put("activeSec", res.activeSec);
+            o.put("targetSec", res.targetSec);
+            o.put("title", res.title);
+            o.put("reachedTarget", res.reachedTarget);
+            l.onTick(o.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        store = StateStore.get(this);
         createChannel();
         Notification n = buildNotification();
         if (Build.VERSION.SDK_INT >= 34) {
@@ -94,7 +160,31 @@ public class BridgeService extends Service {
             LocalServer.start(this);
         } catch (Exception ignored) {
         }
-        lastTickMs = SystemClock.elapsedRealtime();
+
+        screenOn = isScreenOn();
+        lastAccrualMs = SystemClock.elapsedRealtime();
+        screenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || intent.getAction() == null) return;
+                String action = intent.getAction();
+                long now = SystemClock.elapsedRealtime();
+                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                    settleOnScreenOff(now);
+                } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                    onScreenOn(now);
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(screenReceiver, filter);
+        }
+
         timerThread = new HandlerThread("taskloot-timer");
         timerThread.start();
         timerHandler = new Handler(timerThread.getLooper());
@@ -110,6 +200,13 @@ public class BridgeService extends Service {
     public void onDestroy() {
         if (timerHandler != null) timerHandler.removeCallbacksAndMessages(null);
         if (timerThread != null) timerThread.quitSafely();
+        if (screenReceiver != null) {
+            try {
+                unregisterReceiver(screenReceiver);
+            } catch (Exception ignored) {
+            }
+            screenReceiver = null;
+        }
         super.onDestroy();
     }
 

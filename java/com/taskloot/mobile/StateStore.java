@@ -66,11 +66,22 @@ public final class StateStore {
         public final boolean hasActive;
         public final boolean reachedTarget;
         public final String title;
+        public final String goalId;
+        public final double activeSec;
+        public final double targetSec;
 
-        TickResult(boolean hasActive, boolean reachedTarget, String title) {
+        TickResult(boolean hasActive, boolean reachedTarget, String title,
+                   String goalId, double activeSec, double targetSec) {
             this.hasActive = hasActive;
             this.reachedTarget = reachedTarget;
             this.title = title;
+            this.goalId = goalId;
+            this.activeSec = activeSec;
+            this.targetSec = targetSec;
+        }
+
+        static TickResult empty() {
+            return new TickResult(false, false, "", "", 0.0, 0.0);
         }
     }
 
@@ -81,15 +92,15 @@ public final class StateStore {
     }
 
     /**
-     * 把一次亮屏时间增量加到当前进行中根任务的聚焦叶子上。
-     * 分组节点不直接计时；没有进行中任务或没有未完成叶子时返回 hasActive=false。
+     * 把一次亮屏时间增量（毫秒）加到当前进行中根任务的聚焦叶子上。
+     * 内部以 activeMs 毫秒精度累计，同时同步 activeSec 供 WebView 显示。
      */
-    public synchronized TickResult tickActiveTime(double dtSeconds) {
+    public synchronized TickResult tickActiveTime(long dtMs) {
         try {
             JSONObject obj = new JSONObject(stateJson);
             JSONArray goals = obj.optJSONArray("goals");
-            if (goals == null || goals.length() == 0 || dtSeconds <= 0) {
-                return new TickResult(false, false, "");
+            if (goals == null || goals.length() == 0 || dtMs <= 0) {
+                return TickResult.empty();
             }
             Map<String, JSONObject> byId = new HashMap<>();
             Map<String, List<JSONObject>> children = new HashMap<>();
@@ -121,25 +132,42 @@ public final class StateStore {
                 }
             }
             if (activeRoot == null) {
-                return new TickResult(false, false, "");
+                return TickResult.empty();
             }
             JSONObject leaf = findFocusedLeaf(activeRoot, byId, children);
             if (leaf == null) {
-                return new TickResult(false, false, "");
+                return TickResult.empty();
             }
-            double before = leaf.optDouble("activeSec", 0.0);
-            if (Double.isNaN(before)) before = 0.0;
+            double beforeMs = goalActiveMs(leaf);
             double target = leaf.optDouble("targetSec", 0.0);
             if (Double.isNaN(target)) target = 0.0;
-            double after = Math.round((before + dtSeconds) * 10.0) / 10.0;
-            leaf.put("activeSec", after);
-            boolean reached = target > 0 && before < target && after >= target;
+            double afterMs = beforeMs + dtMs;
+            double afterSec = afterMs / 1000.0;
+            leaf.put("activeMs", afterMs);
+            leaf.put("activeSec", afterSec);
+            boolean reached = target > 0
+                    && beforeMs < target * 1000.0
+                    && afterMs >= target * 1000.0;
             stateJson = obj.toString();
             writeAtomic();
-            return new TickResult(true, reached, leaf.optString("title", ""));
+            return new TickResult(
+                    true, reached, leaf.optString("title", ""),
+                    leaf.optString("id", ""), afterSec, target
+            );
         } catch (Exception e) {
-            return new TickResult(false, false, "");
+            return TickResult.empty();
         }
+    }
+
+    private static double goalActiveMs(JSONObject goal) {
+        if (goal == null) return 0.0;
+        if (goal.has("activeMs") && !goal.isNull("activeMs")) {
+            double ms = goal.optDouble("activeMs", Double.NaN);
+            if (!Double.isNaN(ms) && ms >= 0) return ms;
+        }
+        double sec = goal.optDouble("activeSec", 0.0);
+        if (Double.isNaN(sec) || sec < 0) sec = 0.0;
+        return sec * 1000.0;
     }
 
     private static JSONObject findFocusedLeaf(
@@ -210,9 +238,67 @@ public final class StateStore {
     }
 
     public synchronized void saveState(String raw) throws Exception {
-        JSONObject obj = new JSONObject(raw);
-        stateJson = obj.toString();
+        saveState(raw, false);
+    }
+
+    /**
+     * 保存状态。普通保存会保留同名叶子已有的更高 activeMs，避免 WebView 提交的
+     * 略旧 activeSec 覆盖原生计时；导入/重置使用 force=true 强制覆盖。
+     */
+    public synchronized void saveState(String raw, boolean force) throws Exception {
+        JSONObject incoming = new JSONObject(raw);
+        if (!force) {
+            try {
+                JSONObject existing = new JSONObject(stateJson);
+                mergeAuthoritativeTimer(existing, incoming);
+            } catch (Exception ignored) {
+            }
+        }
+        stateJson = incoming.toString();
         writeAtomic();
+    }
+
+    private static void mergeAuthoritativeTimer(JSONObject existing, JSONObject incoming) throws Exception {
+        JSONArray inGoals = incoming.optJSONArray("goals");
+        JSONArray exGoals = existing.optJSONArray("goals");
+        if (inGoals == null || exGoals == null) return;
+
+        Map<String, JSONObject> exById = new HashMap<>();
+        Set<String> exContainers = new HashSet<>();
+        for (int i = 0; i < exGoals.length(); i++) {
+            JSONObject g = exGoals.optJSONObject(i);
+            if (g == null) continue;
+            String id = g.optString("id", "");
+            if (id.isEmpty()) continue;
+            exById.put(id, g);
+            String p = parentIdOf(g);
+            if (p != null) exContainers.add(p);
+        }
+        Set<String> inContainers = new HashSet<>();
+        for (int i = 0; i < inGoals.length(); i++) {
+            JSONObject g = inGoals.optJSONObject(i);
+            if (g == null) continue;
+            String p = parentIdOf(g);
+            if (p != null) inContainers.add(p);
+        }
+        for (int i = 0; i < inGoals.length(); i++) {
+            JSONObject g = inGoals.optJSONObject(i);
+            if (g == null) continue;
+            String id = g.optString("id", "");
+            if (id.isEmpty() || inContainers.contains(id)) {
+                // 分组节点不计时；如果它原本是叶子，清掉旧计时字段
+                g.remove("activeMs");
+                continue;
+            }
+            double inMs = goalActiveMs(g);
+            JSONObject ex = exById.get(id);
+            double mergedMs = inMs;
+            if (ex != null && !exContainers.contains(id)) {
+                mergedMs = Math.max(inMs, goalActiveMs(ex));
+            }
+            g.put("activeMs", mergedMs);
+            g.put("activeSec", mergedMs / 1000.0);
+        }
     }
 
     /** 取走并清零待发放额度（给 Via 网页锁脚本轮询用）。 */

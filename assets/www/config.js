@@ -35,14 +35,14 @@ window.TASKLOOT_CONFIG = {
   // 基础货币为 0 时的兜底基准
   fallbackBase: 1.0,
 
-  // ---------- 转轮动画（参考 AimLoot 原版） ----------
-  // 满速 18 格/秒；起步 4s 加速到满速；三轴同帧起刹，落定 4s / 5s / 6s
-  spinCellsPerSec: 18.0,
-  spinAccelMs: 4000,
-  reelStopMs: [4000, 5000, 6000],
+  // ---------- 转轮动画（对齐桌面版最新） ----------
+  // 满速 9 格/秒；起步 1s 加速到满速；三轴同帧起刹，落定 1s / 2s / 3s
+  spinCellsPerSec: 9.0,
+  spinAccelMs: 1000,
+  reelStopMs: [1000, 2000, 3000],
   suspenseStopScale: { gold: 1.15, diamond: 1.25, point: 1.25 },
   suspenseHeartbeatSymbols: ["diamond", "point"],
-  autoStopMs: 30000,
+  autoStopMs: 10000,
   // 减速阶段速度低于该值（格/秒）时，过一格播一声轻卡榫
   tickSoundCellsPerSec: 6.6,
   // 近失：第三轴先停在“差 0.72 格”的过冲位，停驻约 125ms 后回弹

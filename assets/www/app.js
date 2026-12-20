@@ -27,9 +27,6 @@ const expandedContainers = new Set(); // 展开的分组子任务（仅内存，
 const selectedNodeByRoot = new Map(); // 任务管理页卡片选中的节点（仅内存；无记录=未选中）
 let homeSelectedId = null; // 首页统一任务树当前选中的节点（仅内存）
 let lastFocusLeafId = null;
-let lastTickAt = Date.now();
-let lastTimerPersistAt = 0;
-let timerSuspended = false;
 let foregroundRefreshSeq = 0;
 let slotState = null;
 let rafId = null;
@@ -257,20 +254,22 @@ async function apiGetState() {
   return r.json();
 }
 
-async function apiSave(payload) {
+async function apiSave(payload, force) {
+  const headers = { "X-TaskLoot": "1", "Content-Type": "application/json" };
+  if (force) headers["X-TaskLoot-Force"] = "1";
   const r = await fetch("/api/state", {
     method: "POST",
-    headers: { "X-TaskLoot": "1", "Content-Type": "application/json" },
+    headers,
     body: payload,
   });
   if (!r.ok) throw new Error("HTTP " + r.status);
 }
 
-function persist() {
+function persist(force) {
   const payload = JSON.stringify(state);
   lastPersistAt = Date.now();
   persistChain = persistChain
-    .then(() => apiSave(payload))
+    .then(() => apiSave(payload, !!force))
     .catch((e) => {
       console.error("save failed", e);
       showToast("保存失败：" + e.message);
@@ -1650,7 +1649,6 @@ function toggleGoalStatus(id) {
     lastFocusLeafId = null;
     showToast(`「${g.title}」开始进行`);
   }
-  lastTickAt = Date.now();
   persist();
   renderAll();
 }
@@ -1670,27 +1668,6 @@ function updateTimerDom() {
     const n = findGoal(row.dataset.node);
     if (n) row.classList.toggle("locked", isLeafLocked(n));
   });
-}
-
-// 前台计时：只给「当前进行中任务」的聚焦叶子累计运行时间
-function tickActiveTimer() {
-  const now = Date.now();
-  const dt = Math.min(3, Math.max(0, (now - lastTickAt) / 1000));
-  lastTickAt = now;
-  if (!state || timerSuspended || document.visibilityState !== "visible") return;
-  const leaf = currentFocusLeaf();
-  if (!leaf) return;
-  const before = Number(leaf.activeSec) || 0;
-  const target = Number(leaf.targetSec) || 0;
-  leaf.activeSec = round(before + dt, 1);
-  updateTimerDom();
-  if (target > 0 && before < target && leaf.activeSec >= target) {
-    showToast(`「${leaf.title}」已运行达标，可以完成了`);
-  }
-  if (now - lastTimerPersistAt >= 10000) {
-    lastTimerPersistAt = now;
-    persist();
-  }
 }
 
 function renderSettings() {
@@ -1767,7 +1744,6 @@ function focusLeaf(id) {
   if (!root || root.done) return;
   root.focusId = leaf.id;
   lastFocusLeafId = null;
-  lastTickAt = Date.now();
   expandAncestors(leaf.id);
   if (root.status !== "active") root.status = "active";
   state.goals.forEach((x) => {
@@ -1777,6 +1753,7 @@ function focusLeaf(id) {
   renderAll();
   showToast(`已聚焦「${leaf.title}」`);
 }
+
 
 function addSubtask(rootId, sourceEl) {
   const root = findGoal(rootId);
@@ -2169,7 +2146,7 @@ function bindEvents() {
       selectedNodeByRoot.clear();
       homeSelectedId = null;
       ensureDaily();
-      persist();
+      persist(true);
       renderAll();
       showToast("导入成功");
     } catch (e) {
@@ -2194,29 +2171,39 @@ function bindEvents() {
     selectedNodeByRoot.clear();
     homeSelectedId = null;
     lastFocusLeafId = null;
-    persist();
+    persist(true);
     closeSlot();
     renderAll();
     showToast("已重置");
   });
 
   document.addEventListener("visibilitychange", () => {
-    lastTickAt = Date.now();
     if (document.visibilityState === "visible") {
       syncPending();
-    } else {
-      timerSuspended = true;
-      if (state) persist();
+    } else if (state) {
+      persist();
     }
   });
 }
 
-// App 回到前台：拉取原生后台计时后的完整状态，再交回 WebView JS 计时
+// 原生服务每秒推送当前聚焦叶子的计时结果；JS 只负责显示，不再自行累加
+window.__tasklootTick = function (tick) {
+  if (!state || !tick || !tick.active || !tick.id) return;
+  const n = findGoal(tick.id);
+  if (!n) return;
+  const before = Number(n.activeSec) || 0;
+  const target = Number(tick.targetSec) || Number(n.targetSec) || 0;
+  n.activeSec = Number(tick.activeSec) || 0;
+  updateTimerDom();
+  if (tick.reachedTarget && target > 0 && before < target) {
+    showToast(`「${tick.title || n.title}」已运行达标，可以完成了`);
+  }
+};
+
+// App 回到前台：拉取原生持续计时后的最新完整状态
 window.__tasklootOnForeground = async function () {
-  timerSuspended = true;
   foregroundRefreshSeq++;
   const seq = foregroundRefreshSeq;
-  lastTickAt = Date.now();
   try {
     const raw = await apiGetState();
     if (seq !== foregroundRefreshSeq) return;
@@ -2226,18 +2213,13 @@ window.__tasklootOnForeground = async function () {
   } catch (e) {
     console.error("foreground refresh failed", e);
   }
-  if (seq === foregroundRefreshSeq) {
-    lastTickAt = Date.now();
-    timerSuspended = false;
-  }
   if (window.TaskLootAndroid && typeof window.TaskLootAndroid.setUiForeground === "function") {
     try { window.TaskLootAndroid.setUiForeground(true); } catch (e) {}
   }
 };
 
-// App 退到后台：先落盘，再由原生前台服务接管亮屏计时
+// App 退到后台：先落盘（原生服务仍继续计时）
 window.__tasklootOnBackground = function () {
-  timerSuspended = true;
   if (state) persist();
 };
 
@@ -2262,7 +2244,6 @@ async function init() {
   }
   renderAll();
   setInterval(syncPending, 3000);
-  setInterval(tickActiveTimer, 1000);
   if (window.TaskLootAndroid && typeof window.TaskLootAndroid.setUiForeground === "function") {
     try { window.TaskLootAndroid.setUiForeground(true); } catch (e) {}
   }

@@ -39,6 +39,16 @@ public class MainActivity extends Activity {
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
         ws.setMediaPlaybackRequiresUserGesture(false);
         webView.addJavascriptInterface(new AppBridge(), "TaskLootAndroid");
+        BridgeService.setTickListener(json -> {
+            if (webView != null) {
+                webView.post(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript(
+                                "window.__tasklootTick && window.__tasklootTick(" + json + ")", null);
+                    }
+                });
+            }
+        });
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -194,6 +204,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        BridgeService.setTickListener(null);
         if (webView != null) {
             webView.destroy();
             webView = null;
