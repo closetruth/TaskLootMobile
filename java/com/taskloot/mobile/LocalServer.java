@@ -25,7 +25,7 @@ import java.util.Set;
  *   GET  /                  -> WebView 界面
  *   GET  /poll              -> Via 网页锁脚本取走待发放滑动额度（带抖音 Origin 校验）
  *   GET  /api/state         -> 读取状态 JSON（需要 X-TaskLoot: 1）
- *   POST /api/state         -> 覆盖保存状态 JSON（需要 X-TaskLoot: 1）
+ *   POST /api/state         -> 覆盖保存状态 JSON（需要 X-TaskLoot: 1；可选 X-TaskLoot-ResetToday: 1）
  */
 public final class LocalServer {
 
@@ -158,7 +158,7 @@ public final class LocalServer {
                     StringBuilder h = new StringBuilder();
                     if (origin != null) h.append("Access-Control-Allow-Origin: ").append(origin).append("\r\n");
                     h.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
-                    h.append("Access-Control-Allow-Headers: X-TaskLoot, X-TaskLoot-Force, Content-Type\r\n");
+                    h.append("Access-Control-Allow-Headers: X-TaskLoot, X-TaskLoot-Force, X-TaskLoot-ResetToday, Content-Type\r\n");
                     if (origin != null) h.append("Vary: Origin\r\n");
                     send(out, 204, "text/plain", new byte[0], h.toString());
                 } else {
@@ -206,7 +206,8 @@ public final class LocalServer {
                     try {
                         String raw = new String(body, 0, read, StandardCharsets.UTF_8);
                         boolean force = "1".equals(headers.get("x-taskloot-force"));
-                        store.saveState(raw, force);
+                        boolean resetToday = "1".equals(headers.get("x-taskloot-resettoday"));
+                        store.saveState(raw, force, resetToday);
                         sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}", cors);
                     } catch (Exception e) {
                         sendText(out, 400, "application/json; charset=utf-8",

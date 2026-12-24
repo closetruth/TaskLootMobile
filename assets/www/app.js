@@ -91,7 +91,7 @@ function defaultState() {
       soundVolume: 0.8,
       subtaskMinMinutes: 10,
     },
-    daily: { date: todayStr(), completed: 0, grantedCredits: 0 },
+    daily: { date: todayStr(), completed: 0, grantedCredits: 0, runMs: 0 },
     pendingCredits: 0,
   };
 }
@@ -224,10 +224,13 @@ function normalizeState(raw) {
   };
 
   const daily = raw.daily && typeof raw.daily === "object" ? raw.daily : {};
+  let runMs = Number(daily.runMs) || 0;
+  if (!Number.isFinite(runMs) || runMs < 0) runMs = 0;
   s.daily = {
     date: typeof daily.date === "string" ? daily.date : todayStr(),
     completed: Number(daily.completed) || 0,
     grantedCredits: Number(daily.grantedCredits) || 0,
+    runMs: runMs,
   };
 
   s.pendingCredits = Math.max(0, parseInt(raw.pendingCredits, 10) || 0);
@@ -237,7 +240,7 @@ function normalizeState(raw) {
 function ensureDaily() {
   const today = todayStr();
   if (!state.daily || state.daily.date !== today) {
-    state.daily = { date: today, completed: 0, grantedCredits: 0 };
+    state.daily = { date: today, completed: 0, grantedCredits: 0, runMs: 0 };
     return true;
   }
   return false;
@@ -254,9 +257,10 @@ async function apiGetState() {
   return r.json();
 }
 
-async function apiSave(payload, force) {
+async function apiSave(payload, force, resetToday) {
   const headers = { "X-TaskLoot": "1", "Content-Type": "application/json" };
   if (force) headers["X-TaskLoot-Force"] = "1";
+  if (resetToday) headers["X-TaskLoot-ResetToday"] = "1";
   const r = await fetch("/api/state", {
     method: "POST",
     headers,
@@ -265,11 +269,11 @@ async function apiSave(payload, force) {
   if (!r.ok) throw new Error("HTTP " + r.status);
 }
 
-function persist(force) {
+function persist(force, resetToday) {
   const payload = JSON.stringify(state);
   lastPersistAt = Date.now();
   persistChain = persistChain
-    .then(() => apiSave(payload, !!force))
+    .then(() => apiSave(payload, !!force, !!resetToday))
     .catch((e) => {
       console.error("save failed", e);
       showToast("保存失败：" + e.message);
@@ -1075,6 +1079,8 @@ function renderHeader() {
   document.getElementById("statCompleted").textContent = d.completed || 0;
   document.getElementById("statGold").textContent = fmt(state.inventory.gold);
   document.getElementById("statDiamond").textContent = fmt(state.inventory.diamond);
+  document.getElementById("statRun").textContent =
+    fmtDur(Math.floor((Number(d.runMs) || 0) / 1000));
 
   document.getElementById("pityLine").textContent =
     "完成任务必出老虎机 · 结果概率与奖励对齐桌面版";
@@ -2155,9 +2161,9 @@ function bindEvents() {
   });
 
   document.getElementById("clearTodayBtn").addEventListener("click", () => {
-    if (!confirm("清零今日完成数与今日发放额度统计？金币/钻石/额度不变。")) return;
-    state.daily = { date: todayStr(), completed: 0, grantedCredits: 0 };
-    persist();
+    if (!confirm("清零今日完成数、今日发放额度与今日运行时长？金币/钻石/额度不变。")) return;
+    state.daily = { date: todayStr(), completed: 0, grantedCredits: 0, runMs: 0 };
+    persist(false, true);
     renderAll();
     showToast("今日统计已清零");
   });
@@ -2188,7 +2194,23 @@ function bindEvents() {
 
 // 原生服务每秒推送当前聚焦叶子的计时结果；JS 只负责显示，不再自行累加
 window.__tasklootTick = function (tick) {
-  if (!state || !tick || !tick.active || !tick.id) return;
+  if (!state || !tick) return;
+  if (tick.runDate && typeof tick.todayRunMs === "number") {
+    if (!state.daily || state.daily.date !== tick.runDate) {
+      state.daily = {
+        date: tick.runDate,
+        completed: 0,
+        grantedCredits: 0,
+        runMs: Math.max(0, Number(tick.todayRunMs) || 0),
+      };
+      renderHeader();
+    } else {
+      state.daily.runMs = Math.max(0, Number(tick.todayRunMs) || 0);
+      const runEl = document.getElementById("statRun");
+      if (runEl) runEl.textContent = fmtDur(Math.floor(state.daily.runMs / 1000));
+    }
+  }
+  if (!tick.active || !tick.id) return;
   const n = findGoal(tick.id);
   if (!n) return;
   const before = Number(n.activeSec) || 0;

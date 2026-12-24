@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -58,7 +59,7 @@ public final class StateStore {
                 + "\"slot\":{\"history\":[]},"
                 + "\"settings\":{\"allowViaPoll\":false,\"soundEnabled\":true,\"soundVolume\":0.8,"
                 + "\"subtaskMinMinutes\":10},"
-                + "\"daily\":{\"date\":\"\",\"completed\":0,\"grantedCredits\":0},"
+                + "\"daily\":{\"date\":\"\",\"completed\":0,\"grantedCredits\":0,\"runMs\":0},"
                 + "\"pendingCredits\":0}";
     }
 
@@ -69,19 +70,24 @@ public final class StateStore {
         public final String goalId;
         public final double activeSec;
         public final double targetSec;
+        public final double todayRunMs;
+        public final String runDate;
 
         TickResult(boolean hasActive, boolean reachedTarget, String title,
-                   String goalId, double activeSec, double targetSec) {
+                   String goalId, double activeSec, double targetSec,
+                   double todayRunMs, String runDate) {
             this.hasActive = hasActive;
             this.reachedTarget = reachedTarget;
             this.title = title;
             this.goalId = goalId;
             this.activeSec = activeSec;
             this.targetSec = targetSec;
+            this.todayRunMs = todayRunMs;
+            this.runDate = runDate;
         }
 
         static TickResult empty() {
-            return new TickResult(false, false, "", "", 0.0, 0.0);
+            return new TickResult(false, false, "", "", 0.0, 0.0, 0.0, "");
         }
     }
 
@@ -148,11 +154,29 @@ public final class StateStore {
             boolean reached = target > 0
                     && beforeMs < target * 1000.0
                     && afterMs >= target * 1000.0;
+            String today = LocalDate.now().toString();
+            JSONObject daily = obj.optJSONObject("daily");
+            if (daily == null) {
+                daily = new JSONObject();
+                obj.put("daily", daily);
+            }
+            double runMs;
+            if (!today.equals(daily.optString("date", ""))) {
+                daily.put("date", today);
+                daily.put("completed", 0);
+                daily.put("grantedCredits", 0);
+                runMs = 0.0;
+            } else {
+                runMs = daily.optDouble("runMs", 0.0);
+                if (Double.isNaN(runMs) || runMs < 0.0) runMs = 0.0;
+            }
+            runMs += dtMs;
+            daily.put("runMs", runMs);
             stateJson = obj.toString();
             writeAtomic();
             return new TickResult(
                     true, reached, leaf.optString("title", ""),
-                    leaf.optString("id", ""), afterSec, target
+                    leaf.optString("id", ""), afterSec, target, runMs, today
             );
         } catch (Exception e) {
             return TickResult.empty();
@@ -238,14 +262,19 @@ public final class StateStore {
     }
 
     public synchronized void saveState(String raw) throws Exception {
-        saveState(raw, false);
+        saveState(raw, false, false);
+    }
+
+    public synchronized void saveState(String raw, boolean force) throws Exception {
+        saveState(raw, force, false);
     }
 
     /**
-     * 保存状态。普通保存会保留同名叶子已有的更高 activeMs，避免 WebView 提交的
-     * 略旧 activeSec 覆盖原生计时；导入/重置使用 force=true 强制覆盖。
+     * 保存状态。普通保存会保留同名叶子已有的更高 activeMs，以及同日更高的
+     * daily.runMs，避免 WebView 提交的略旧状态覆盖原生计时；导入/重置使用
+     * force=true 强制覆盖；清零今日统计使用 resetDaily=true 只清 daily.runMs。
      */
-    public synchronized void saveState(String raw, boolean force) throws Exception {
+    public synchronized void saveState(String raw, boolean force, boolean resetDaily) throws Exception {
         JSONObject incoming = new JSONObject(raw);
         if (!force) {
             try {
@@ -254,11 +283,20 @@ public final class StateStore {
             } catch (Exception ignored) {
             }
         }
+        if (resetDaily) {
+            JSONObject daily = incoming.optJSONObject("daily");
+            if (daily == null) {
+                daily = new JSONObject();
+                incoming.put("daily", daily);
+            }
+            daily.put("runMs", 0.0);
+        }
         stateJson = incoming.toString();
         writeAtomic();
     }
 
     private static void mergeAuthoritativeTimer(JSONObject existing, JSONObject incoming) throws Exception {
+        mergeDaily(existing, incoming);
         JSONArray inGoals = incoming.optJSONArray("goals");
         JSONArray exGoals = existing.optJSONArray("goals");
         if (inGoals == null || exGoals == null) return;
@@ -298,6 +336,30 @@ public final class StateStore {
             }
             g.put("activeMs", mergedMs);
             g.put("activeSec", mergedMs / 1000.0);
+        }
+    }
+
+
+    private static void mergeDaily(JSONObject existing, JSONObject incoming) throws Exception {
+        JSONObject ex = existing.optJSONObject("daily");
+        if (ex == null) return;
+        JSONObject in = incoming.optJSONObject("daily");
+        if (in == null) {
+            incoming.put("daily", ex);
+            return;
+        }
+        String exDate = ex.optString("date", "");
+        String inDate = in.optString("date", "");
+        if (inDate.compareTo(exDate) < 0) {
+            incoming.put("daily", ex);
+            return;
+        }
+        if (inDate.equals(exDate)) {
+            double exRun = ex.optDouble("runMs", 0.0);
+            double inRun = in.optDouble("runMs", 0.0);
+            if (Double.isNaN(exRun) || exRun < 0.0) exRun = 0.0;
+            if (Double.isNaN(inRun) || inRun < 0.0) inRun = 0.0;
+            in.put("runMs", Math.max(exRun, inRun));
         }
     }
 

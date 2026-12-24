@@ -140,6 +140,8 @@ public class BridgeService extends Service {
             o.put("targetSec", res.targetSec);
             o.put("title", res.title);
             o.put("reachedTarget", res.reachedTarget);
+            o.put("todayRunMs", res.todayRunMs);
+            o.put("runDate", res.runDate);
             l.onTick(o.toString());
         } catch (Exception ignored) {
         }
