@@ -353,6 +353,8 @@ main { padding: 6px 16px 16px; }
 .detail-stats { margin-top: 4px; }
 .detail-stat-line { font-size: 11px; color: #c6cddd; line-height: 1.65; font-variant-numeric: tabular-nums; }
 .detail-tag { color: #8b93a8; font-weight: 600; }
+.detail-muted { color: #8b93a7; }
+.detail-time { color: #e8ecf4; font-weight: 700; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .detail-btn {
   border: 1px solid var(--line); background: #252833; color: #cfd6e6;

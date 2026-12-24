@@ -122,7 +122,7 @@ function normalizeState(raw) {
         done: !!g.done,
         status: isSub ? null : (g.status === "paused" ? "paused" : "active"),
         createdAt: Number(g.createdAt) || Date.now(),
-        doneAt: g.doneAt || null,
+        doneAt: g.doneAt != null && Number.isFinite(Number(g.doneAt)) ? Number(g.doneAt) : null,
         activeSec: sec,
         targetSec: isSub ? (hasTarget ? Math.max(0, Number(g.targetSec)) : defTargetSec) : 0,
         isLegacy: !!g.isLegacy,
@@ -1279,6 +1279,29 @@ function detailTimeText(n) {
   return "运行 " + fmtDur(n.activeSec) + (target > 0 ? " / " + fmtDur(target) : "");
 }
 
+function formatDateTime(ts) {
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const d = new Date(n);
+  const pad = (v) => String(v).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+    " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+
+// 对齐桌面版：详情里显示「创建 / 完成」，未完成或无时间则不显示
+function createdCompletedHtml(n) {
+  const parts = [];
+  const created = formatDateTime(n.createdAt);
+  if (created) {
+    parts.push(`<span class="detail-muted">创建 </span><span class="detail-time">${created}</span>`);
+  }
+  const completed = formatDateTime(n.doneAt);
+  if (completed) {
+    parts.push(`<span class="detail-muted">完成 </span><span class="detail-time">${completed}</span>`);
+  }
+  return parts.join("&nbsp;&nbsp;");
+}
+
 // 文件夹式先序可见树：返回带 depth 的扁平行列表；折叠的分组不输出后代
 function visibleTreeRows(root, ctx) {
   const rows = [];
@@ -1391,6 +1414,8 @@ function renderDetailPanelHtml(root, node, opts) {
     let line = `<span data-detail-time="${root.id}">${detailTimeText(root)}</span>`;
     if (hasSubs) line += ` · 子任务 ${doneLeaves}/${leaves.length}`;
     lines.push(line);
+    const rootTimes = createdCompletedHtml(root);
+    if (rootTimes) lines.push(rootTimes);
     const reward = root.reward || CFG.topReward;
     lines.push(`完成奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}`);
   } else if (container) {
@@ -1404,6 +1429,8 @@ function renderDetailPanelHtml(root, node, opts) {
     let meta = `<span data-detail-time="${node.id}">${detailTimeText(node)}</span>`;
     if (node.isLegacy) meta += ` · 原进度`;
     lines.push(meta);
+    const leafTimes = createdCompletedHtml(node);
+    if (leafTimes) lines.push(leafTimes);
     const reward = node.reward || CFG.subtaskReward;
     lines.push(`完成奖励 金${fmt(reward.gold)} · 钻${fmt(reward.diamond)}`);
   }
