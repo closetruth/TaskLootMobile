@@ -15,6 +15,8 @@ const SYMBOLS = {
   point: { ch: "点", cls: "sym-point" },
 };
 const ALL_SYMBOLS = ["gold", "diamond", "point"];
+const DEFAULT_CHILD_TITLES = ["1", "2", "3"];
+const MAX_CHILD_TITLES = 20;
 
 let state = null;
 let activeTab = "home";
@@ -1448,7 +1450,7 @@ function subAddBarHtml(root, targetTitle, parentId) {
   return `<div class="sub-add-bar" data-add-parent="${parentId || ""}">
     <div class="sub-add-label">正在向「${escapeHtml(targetTitle)}」添加子任务</div>
     <div class="sub-add-row">
-      <input class="sub-add-input" data-add-input="${root.id}" type="text" maxlength="60" placeholder="子任务标题…" autocomplete="off">
+      <input class="sub-add-input" data-add-input="${root.id}" type="text" maxlength="200" placeholder="子任务标题…（默认 1,2,3，可用逗号分隔）" autocomplete="off">
       <input class="sub-add-min" data-add-min="${root.id}" type="number" min="1" max="999" step="1" value="${min}" title="新子任务最少运行分钟" aria-label="最少运行分钟">
       <span class="sub-add-unit">分</span>
       <button class="sub-add-btn" data-add-submit="${root.id}">添加</button>
@@ -1788,6 +1790,96 @@ function focusLeaf(id) {
 }
 
 
+function splitChildTitles(raw) {
+  const seen = new Set();
+  return String(raw || "")
+    .replace(/[，、]/g, ",")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .filter((t) => {
+      if (seen.has(t)) return false;
+      seen.add(t);
+      return true;
+    })
+    .slice(0, MAX_CHILD_TITLES);
+}
+
+function createChildTasks(parent, titles, minutes, mode) {
+  if (!parent || !titles.length) return false;
+
+  const existing = new Set(childrenOf(parent.id).map((s) => s.title.trim()));
+  const fresh = titles.filter((t) => !existing.has(t));
+  const skipped = titles.length - fresh.length;
+  if (!fresh.length) {
+    showToast("这些子任务已经存在");
+    return false;
+  }
+
+  const now = Date.now();
+  const targetSec = clamp(Number(minutes) || 10, 1, 999) * 60;
+  const hadChildren = childrenOf(parent.id).length > 0;
+  const oldActive = Number(parent.activeSec) || 0;
+  const oldTarget = Number(parent.targetSec) || 0;
+
+  // 叶子第一次拆成子任务：已有运行进度迁入「原标题（原进度）」
+  if (!hadChildren && oldActive > 0) {
+    state.goals.push({
+      id: uid("s"),
+      title: parent.title + "（原进度）",
+      note: "",
+      parentId: parent.id,
+      done: false,
+      status: null,
+      isLegacy: true,
+      activeSec: oldActive,
+      targetSec: oldTarget > 0 ? oldTarget : 600,
+      createdAt: now - 1000 - fresh.length,
+      doneAt: null,
+      reward: Object.assign({}, CFG.subtaskReward),
+    });
+  }
+  parent.activeSec = 0;
+  parent.targetSec = 0;
+  parent.isLegacy = false;
+
+  // 同级按 createdAt 倒序显示：新批次排在旧子项前，且输入顺序 1,2,3 显示为 1,2,3
+  const baseCreatedAt = childrenOf(parent.id)
+    .reduce((max, s) => Math.max(max, Number(s.createdAt) || 0), now) + fresh.length;
+  fresh.forEach((title, i) => {
+    state.goals.push({
+      id: uid("s"),
+      title,
+      note: "",
+      parentId: parent.id,
+      done: false,
+      status: null,
+      isLegacy: false,
+      activeSec: 0,
+      targetSec,
+      createdAt: baseCreatedAt - i,
+      doneAt: null,
+      reward: Object.assign({}, CFG.subtaskReward),
+    });
+  });
+
+  if (parent.parentId) expandedContainers.add(parent.id);
+  else collapsedGoals.delete(parent.id);
+  expandAncestors(parent.id);
+
+  const root = rootOf(parent);
+  if (root && !root.done) syncRootFocus(root);
+  lastFocusLeafId = null;
+  persist();
+  renderAll();
+
+  const verb = mode === "decompose" ? "已分解为" : "已添加";
+  let msg = `${verb} ${fresh.length} 个子任务`;
+  if (skipped > 0) msg += `，跳过 ${skipped} 个同名`;
+  showToast(msg);
+  return true;
+}
+
 function addSubtask(rootId, sourceEl) {
   const root = findGoal(rootId);
   if (!root || root.parentId || root.done) return;
@@ -1800,11 +1892,17 @@ function addSubtask(rootId, sourceEl) {
   if (!bar) return;
   const input = bar.querySelector(".sub-add-input");
   const minInput = bar.querySelector(".sub-add-min");
-  const title = input ? input.value.trim() : "";
-  if (!title) {
+
+  const rawTitle = input ? input.value : "";
+  let titles = splitChildTitles(rawTitle);
+  if (!titles.length && !String(rawTitle || "").trim()) {
+    titles = DEFAULT_CHILD_TITLES.slice();
+  }
+  if (!titles.length) {
     showToast("请输入子任务标题");
     return;
   }
+
   let minutes = parseInt(minInput ? minInput.value : state.settings.subtaskMinMinutes, 10);
   if (!Number.isFinite(minutes)) minutes = Number(state.settings.subtaskMinMinutes) || 10;
   minutes = clamp(minutes, 1, 999);
@@ -1827,64 +1925,10 @@ function addSubtask(rootId, sourceEl) {
     if (parent && (parent === root || rootOf(parent) !== root || !isContainer(parent))) parent = null;
     parentId = parent ? parent.id : null;
   }
-  const siblingParentId = parentId || root.id;
-  const existing = new Set(childrenOf(siblingParentId).map((s) => s.title.trim()));
-  if (existing.has(title)) {
-    showToast("已有同名子任务");
-    return;
-  }
 
-  const now = Date.now();
-  const hasSubsBefore = childrenOf(root.id).length > 0;
-  if (!parentId && !hasSubsBefore && Number(root.activeSec) > 0 && !root.isLegacy) {
-    // 扁平根任务新增子任务：原有进度迁入 legacy 叶子（与桌面版一致）
-    state.goals.push({
-      id: uid("s"),
-      title: root.title + "（原进度）",
-      note: "",
-      parentId: root.id,
-      done: false,
-      status: null,
-      isLegacy: true,
-      activeSec: Number(root.activeSec) || 0,
-      targetSec: 600,
-      createdAt: now - 1000,
-      doneAt: null,
-      reward: Object.assign({}, CFG.subtaskReward),
-    });
-    root.activeSec = 0;
-    root.targetSec = 0;
-    root.isLegacy = false;
-  } else if (!hasSubsBefore) {
-    root.activeSec = 0;
-    root.targetSec = 0;
-    root.isLegacy = false;
-  }
-
-  const sub = {
-    id: uid("s"),
-    title,
-    note: "",
-    parentId: siblingParentId,
-    done: false,
-    status: null,
-    isLegacy: false,
-    activeSec: 0,
-    targetSec: minutes * 60,
-    createdAt: now,
-    doneAt: null,
-    reward: Object.assign({}, CFG.subtaskReward),
-  };
-  state.goals.push(sub);
-
-  if (parentId) expandedContainers.add(parentId);
-  else collapsedGoals.delete(root.id);
-  expandAncestors(sub.id);
-  syncRootFocus(root);
-  lastFocusLeafId = null;
-  persist();
-  renderAll();
-  showToast(`已添加子任务「${title}」`);
+  const parent = parentId ? findGoal(parentId) : root;
+  if (!parent) return;
+  createChildTasks(parent, titles, minutes, "add");
 }
 
 function decomposeGoal(id) {
@@ -1900,68 +1944,18 @@ function decomposeGoal(id) {
     showToast("选中分组后，在下方「添加子任务」继续添加");
     return;
   }
-  const raw = prompt("分解「" + node.title + "」：子项名称（多个用逗号分隔）") || "";
-  const parsed = raw.replace(/，/g, ",").split(",").map((t) => t.trim()).filter(Boolean);
-  if (!parsed.length) return;
-  // 已有的同名子项不重复添加
-  const existing = new Set(childrenOf(id).map((s) => s.title.trim()));
-  const titles = parsed.filter((t) => !existing.has(t));
+  const raw = prompt(
+    "分解「" + node.title + "」：子项名称（多个用逗号分隔）",
+    DEFAULT_CHILD_TITLES.join(",")
+  );
+  if (raw === null) return;
+  const titles = splitChildTitles(raw);
   if (!titles.length) {
-    showToast("这些子任务已经存在");
+    showToast("请输入子任务标题");
     return;
   }
-  const now = Date.now();
-  const targetSec = clamp(Number(state.settings.subtaskMinMinutes) || 10, 1, 999) * 60;
-
-  // 叶子 -> 分组：已有计时进度迁入「原标题（原进度）」legacy 叶子，新子项从 0 开始
-  const oldActive = Number(node.activeSec) || 0;
-  const oldTarget = Number(node.targetSec) || 0;
-  if (oldActive > 0) {
-    state.goals.push({
-      id: uid("s"),
-      title: node.title + "（原进度）",
-      note: "",
-      parentId: node.id,
-      done: false,
-      status: null,
-      isLegacy: true,
-      activeSec: oldActive,
-      targetSec: oldTarget > 0 ? oldTarget : 600,
-      createdAt: now - 1000 - titles.length,
-      doneAt: null,
-      reward: Object.assign({}, CFG.subtaskReward),
-    });
-  }
-  node.activeSec = 0;
-  node.targetSec = 0; // 分组自身不计时，按叶子汇总
-  node.isLegacy = false;
-
-  // 第一批标题在前（createdAt 最大），所以输入的「子项1, 子项2」显示顺序不变
-  titles.forEach((title, i) => {
-    state.goals.push({
-      id: uid("s"),
-      title,
-      note: "",
-      parentId: id,
-      done: false,
-      status: null,
-      isLegacy: false,
-      activeSec: 0,
-      targetSec,
-      createdAt: now + (titles.length - i),
-      doneAt: null,
-      reward: Object.assign({}, CFG.subtaskReward),
-    });
-  });
-
-  if (node.parentId) expandedContainers.add(node.id);
-  else collapsedGoals.delete(node.id);
-  expandAncestors(node.id);
-  if (root && !root.done) syncRootFocus(root);
-  lastFocusLeafId = null;
-  persist();
-  renderAll();
-  showToast(container ? `已添加 ${titles.length} 个子任务` : `已分解为 ${titles.length} 个子任务`);
+  const minutes = clamp(Number(state.settings.subtaskMinMinutes) || 10, 1, 999);
+  createChildTasks(node, titles, minutes, "decompose");
 }
 
 function deleteGoal(id) {
